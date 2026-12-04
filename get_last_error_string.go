@@ -1,24 +1,28 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-unsigned long get_last_error_string(char *errorString, int *bufSize) {
-	return kc_funcs->KC_GetLastErrorString(errorString, bufSize);
-}
+#include "bridge.h"
 */
 import "C"
-import (
-	"unsafe"
-)
+import "unsafe"
 
-// Obtains the code and text of the last error.
+// GetLastErrorString returns the last error code and diagnostic text.
 func (m *Module) GetLastErrorString() (ErrorCode, string) {
-	// Length of the error string returned from KalkanCrypt.
-	errLen := 65534
-	var errStr [65534]byte
-	rc := int64(C.get_last_error_string((*C.char)(unsafe.Pointer(&errStr)), (*C.int)(unsafe.Pointer(&errLen))))
-	return ErrorCode(rc), string(trimSlice(errStr[:]))
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
+	return m.getLastErrorStringLocked()
+}
+
+func (m *Module) getLastErrorStringLocked() (ErrorCode, string) {
+	buf := make([]byte, 65534)
+	errLen := C.int(len(buf))
+
+	rc := C.kc_get_last_error_string(
+		(*C.char)(unsafe.Pointer(&buf[0])),
+		&errLen,
+	)
+
+	n := clampLen(int(errLen), len(buf))
+	return ErrorCode(rc), cTextFromBytes(buf[:n])
 }
