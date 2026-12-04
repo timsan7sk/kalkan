@@ -9,15 +9,16 @@ const (
 
 var (
 	ProdOpts = []Option{
-		setOCSP(prodOCSP),
-		setTSP(prodTSP),
+		WithOCSP(prodOCSP),
+		WithTSP(prodTSP),
 	}
 	TestOpts = []Option{
-		setOCSP(testOCSP),
-		setTSP(testTSP),
+		WithOCSP(testOCSP),
+		WithTSP(testTSP),
 	}
 )
 
+// Option configures Module behavior.
 type Option func(o *Options)
 
 type Options struct {
@@ -29,7 +30,15 @@ type Options struct {
 
 // Gets module options.
 func (m *Module) Options() Options {
-	return m.o
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
+	cp := m.o
+	if len(m.o.Certs) > 0 {
+		cp.Certs = make([]Certs, len(m.o.Certs))
+		copy(cp.Certs, m.o.Certs)
+	}
+	return cp
 }
 
 // Sets default options.
@@ -46,16 +55,30 @@ func (o *Options) setDefaults() {
 	o.LoadCerts = true
 }
 
-// Sets TSP URL.
-func setTSP(s string) Option {
+// WithTSP sets the TSA/TSP service URL.
+func WithTSP(s string) Option {
 	return func(o *Options) {
 		o.TSP = s
 	}
 }
 
-// Sets OCSP URL.
-func setOCSP(s string) Option {
+// WithOCSP sets the OCSP responder URL.
+func WithOCSP(s string) Option {
 	return func(o *Options) {
 		o.OCSP = s
+	}
+}
+
+// WithLoadCerts toggles loading configured CA certificates during Init.
+func WithLoadCerts(enabled bool) Option {
+	return func(o *Options) {
+		o.LoadCerts = enabled
+	}
+}
+
+// WithCerts sets CA and intermediate certificates to be loaded during Init.
+func WithCerts(certs []Certs) Option {
+	return func(o *Options) {
+		o.Certs = append([]Certs(nil), certs...)
 	}
 }
