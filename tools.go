@@ -1,36 +1,94 @@
 package kalkan
 
+import "C"
 import (
+	"bytes"
 	"encoding/xml"
-	"strings"
 )
 
-// Trims the slice.
-func trimSlice(data []byte) []byte {
-	for i, v := range data {
-		if v == 0 {
-			return data[:i]
-		}
+const (
+	maxCGOAllocSize = 64 * 1024 * 1024 // 64 MiB safety ceiling
+	maxRetryCount   = 8
+)
+
+func clampLen(actual, capacity int) int {
+	if actual <= 0 {
+		return 0
+	}
+	if actual > capacity {
+		return capacity
+	}
+	return actual
+}
+
+// cTextBytes trims a C text buffer at the first NUL byte.
+func cTextBytes(data []byte) []byte {
+	if idx := bytes.IndexByte(data, 0); idx >= 0 {
+		return data[:idx]
 	}
 	return data
 }
 
-// Wraps the XML document in SOAP format, or more precisely writes the contents under the soap:Body tag.
+// cTextFromBytes converts a NUL-terminated or length-bounded C text buffer to string.
+func cTextFromBytes(data []byte) string {
+	return string(cTextBytes(data))
+}
+
+// callWithGrowingBuffer executes a KalkanCrypt CGO function and automatically
+// grows the zero-initialized Go output buffer on ErrorCodeBufferTooSmall.
+func callWithGrowingBuffer(initialSize int, fn func(buf []byte, outLen *C.int) C.ulong) ([]byte, C.ulong) {
+	size := initialSize
+	if size <= 0 {
+		size = 4096
+	}
+	if size > maxCGOAllocSize {
+		size = maxCGOAllocSize
+	}
+
+	for attempt := 0; attempt < maxRetryCount; attempt++ {
+		buf := make([]byte, size)
+		outLen := C.int(size)
+
+		rc := fn(buf, &outLen)
+		if ErrorCode(rc) != ErrorCodeBufferTooSmall {
+			if rc != 0 {
+				return nil, rc
+			}
+			n := clampLen(int(outLen), len(buf))
+			return buf[:n], 0
+		}
+
+		nextSize := int(outLen)
+		if nextSize <= size {
+			nextSize = size * 2
+		} else {
+			nextSize += 1024
+		}
+		if nextSize > maxCGOAllocSize {
+			if size == maxCGOAllocSize {
+				return nil, rc
+			}
+			nextSize = maxCGOAllocSize
+		}
+		size = nextSize
+	}
+
+	return nil, C.ulong(ErrorCodeBufferTooSmall)
+}
+
+// WrapSOAP wraps raw XML content inside a SOAP 1.1 Envelope with a wsu:Id attribute.
 func WrapSOAP(inData, id string) (string, error) {
-	// Creating SOAP wrapper.
 	e := soapEnvelope{
 		SOAP: xmlnsSOAP,
 		WSU:  xmlnsWSU,
 		Body: soapBody{
 			ID:      id,
-			Content: replace,
+			Content: inData,
 		},
 	}
-	// Marhaling SOAP wrapper.
 	b, err := xml.Marshal(e)
 	if err != nil {
 		return "", err
 	}
-	// Adding data to the soap:Body tag and return result.
-	return strings.Replace(string(b), replace, inData, 1), nil
+	return string(b), nil
 }
