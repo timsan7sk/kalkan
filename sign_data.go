@@ -1,22 +1,16 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include <strings.h>
-#include "KalkanCrypt.h"
-
-unsigned long sign_data(char *alias, int flag, char *inData, int inDataLength, unsigned char *inSign, int inSignLen, unsigned char *outSign, int *outSignLength) {
-     return kc_funcs->SignData(alias, flag, inData, inDataLength, inSign, inSignLen, outSign, outSignLength);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import "unsafe"
 
-// Signs data.
+// SignData signs inData (or co-signs inSign) using the loaded keystore alias.
 func (m *Module) SignData(inSign, inData, alias string, flag Flag) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
 	cAlias := C.CString(alias)
 	defer C.free(unsafe.Pointer(cAlias))
@@ -24,31 +18,28 @@ func (m *Module) SignData(inSign, inData, alias string, flag Flag) (string, erro
 	cInData := C.CString(inData)
 	defer C.free(unsafe.Pointer(cInData))
 
-	inDataLength := len(inData)
-	outSignLength := 50000 + 2*inDataLength
-	cOutSign := C.malloc(C.ulong(C.sizeof_uchar * outSignLength))
-	defer C.free(cOutSign)
+	cInSign := C.CString(inSign)
+	defer C.free(unsafe.Pointer(cInSign))
 
-	inSignLength := len(inSign)
-	cInSign := unsafe.Pointer(C.CString(inSign))
-	defer C.free(cInSign)
-
-	rc := int(C.sign_data(cAlias, C.int(int(flag)), cInData, C.int(inDataLength), (*C.uchar)(cInSign), C.int(inSignLength), (*C.uchar)(cOutSign), (*C.int)(unsafe.Pointer(&outSignLength))))
-
-	if err := m.wrapError(rc); err != nil {
+	initialSize := 65536 + 2*len(inData) + 2*len(inSign)
+	out, rc := callWithGrowingBuffer(initialSize, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_sign_data(
+			cAlias,
+			C.int(flag),
+			cInData,
+			C.int(len(inData)),
+			(*C.uchar)(unsafe.Pointer(cInSign)),
+			C.int(len(inSign)),
+			(*C.uchar)(unsafe.Pointer(&buf[0])),
+			outLen,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
 		return "", err
 	}
 
-	actualLen := int(outSignLength)
-	if actualLen <= 0 {
-		return "", nil
+	if flag&FlagOutDER != 0 {
+		return string(out), nil
 	}
-
-	signSlice := unsafe.Slice((*byte)(cOutSign), actualLen)
-
-	if signSlice[actualLen-1] == 0 {
-		actualLen--
-	}
-
-	return C.GoStringN((*C.char)(cOutSign), C.int(actualLen)), nil
+	return cTextFromBytes(out), nil
 }
