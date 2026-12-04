@@ -1,41 +1,40 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include <strings.h>
-#include "KalkanCrypt.h"
-
-	unsigned long sign_hash(char *alias, int flags, char *inHash, int inHashLength, unsigned char *outSign, int *outSignLength) {
-	     return kc_funcs->SignHash(alias, flags, inHash, inHashLength, outSign, outSignLength);
-	}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
-import (
-	"fmt"
-	"unsafe"
-)
+import "unsafe"
 
-// Signs the input hashed data.
+// SignHash signs a precomputed hash value.
 func (m *Module) SignHash(alias, inHash string, flags Flag) (string, error) {
-	// lock and ulock mutex.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	// preparing variables and freeing memory when finished.
 	cAlias := C.CString(alias)
 	defer C.free(unsafe.Pointer(cAlias))
 
 	cInHash := C.CString(inHash)
 	defer C.free(unsafe.Pointer(cInHash))
-	fmt.Printf("Hash: %s\n", inHash)
-	inHashLength := len(inHash)
-	outSignLength := 50000 + 2*inHashLength
-	cOutSign := C.malloc(C.ulong(C.sizeof_uchar * outSignLength))
-	defer C.free(cOutSign)
-	// singing hashed data.
-	rc := int(C.sign_hash(cAlias, C.int(int(flags)), cInHash, C.int(inHashLength), (*C.uchar)(cOutSign), (*C.int)(unsafe.Pointer(&outSignLength))))
 
-	return C.GoStringN((*C.char)(cOutSign), C.int(outSignLength)), m.wrapError(rc)
+	initialSize := 65536 + 2*len(inHash)
+	out, rc := callWithGrowingBuffer(initialSize, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_sign_hash(
+			cAlias,
+			C.int(flags),
+			cInHash,
+			C.int(len(inHash)),
+			(*C.uchar)(unsafe.Pointer(&buf[0])),
+			outLen,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
+		return "", err
+	}
 
+	if flags&FlagOutDER != 0 {
+		return string(out), nil
+	}
+	return cTextFromBytes(out), nil
 }
