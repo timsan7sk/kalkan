@@ -1,17 +1,18 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-void finalize() {
-	kc_funcs->KC_Finalize();
-}
+#include "bridge.h"
 */
 import "C"
 
-// Frees resources of the KalkanCryptCOM crypto provider and terminates the library.
+// Finalize frees resources of the KalkanCrypt crypto provider.
 func (m *Module) Finalize() {
-	C.finalize()
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
+	if !initialized {
+		return
+	}
+	C.kc_finalize()
+	initialized = false
 }
