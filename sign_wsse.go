@@ -1,13 +1,8 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-unsigned long sign_wsse(char *alias, int flags, char *inData, int inDataLength, unsigned char *outSign, int *outSignLength, char *signNodeId) {
-    return kc_funcs->SignWSSE(alias, flags, inData, inDataLength, outSign, outSignLength, signNodeId);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import (
@@ -16,12 +11,10 @@ import (
 )
 
 const (
-	xmlnsSOAP = "http://xmlsoap.org"
-	xmlnsWSU  = "http://oasis-open.org"
-	replace   = "replace"
+	xmlnsSOAP = "http://schemas.xmlsoap.org/soap/envelope/"
+	xmlnsWSU  = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
 )
 
-// Represents soap:Envelope
 type soapEnvelope struct {
 	XMLName xml.Name `xml:"soap:Envelope"`
 	SOAP    string   `xml:"xmlns:soap,attr"`
@@ -29,50 +22,40 @@ type soapEnvelope struct {
 	Body    soapBody `xml:"soap:Body"`
 }
 
-// Represents soap:Body
 type soapBody struct {
 	ID      string `xml:"wsu:Id,attr"`
-	Content string `xml:",chardata"`
+	Content string `xml:",innerxml"`
 }
 
-// Signs SOAP messages according to the WS-Security specification. Required for [SmartBridge]:https://egov.kz.
+// SignWSSE signs a SOAP message according to WS-Security (SmartBridge / ВШЭП).
 func (m *Module) SignWSSE(alias, inData, signNodeID string, flags Flag) (string, error) {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	// preparing variables and freeing memory when finished.
 	cAlias := C.CString(alias)
 	defer C.free(unsafe.Pointer(cAlias))
 
 	cInData := C.CString(inData)
 	defer C.free(unsafe.Pointer(cInData))
 
-	inDataLength := len(inData)
-	outSignLength := 50000 + inDataLength
-	outSign := C.malloc(C.ulong(C.sizeof_uchar * outSignLength))
-	defer C.free(outSign)
-
 	cSignNodeID := C.CString(signNodeID)
 	defer C.free(unsafe.Pointer(cSignNodeID))
 
-	// signing data.
-	rc := int(C.sign_wsse(cAlias, C.int(flags), cInData, C.int(inDataLength), (*C.uchar)(outSign), (*C.int)(unsafe.Pointer(&outSignLength)), cSignNodeID))
-
-	if err := m.wrapError(rc); err != nil {
+	initialSize := 65536 + len(inData)
+	out, rc := callWithGrowingBuffer(initialSize, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_sign_wsse(
+			cAlias,
+			C.ulong(flags),
+			cInData,
+			C.int(len(inData)),
+			(*C.uchar)(unsafe.Pointer(&buf[0])),
+			outLen,
+			cSignNodeID,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
 		return "", err
 	}
 
-	actualLen := int(outSignLength)
-	if actualLen <= 0 {
-		return "", nil
-	}
-
-	signSlice := unsafe.Slice((*byte)(outSign), actualLen)
-
-	if signSlice[actualLen-1] == 0 {
-		actualLen--
-	}
-
-	return C.GoStringN((*C.char)(outSign), C.int(actualLen)), nil
+	return cTextFromBytes(out), nil
 }
