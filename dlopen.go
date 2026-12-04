@@ -1,13 +1,9 @@
 package kalkan
 
 /*
+#cgo linux LDFLAGS: -ldl
 #include <stdlib.h>
 #include <dlfcn.h>
-#include <unistd.h>
-#include <stdio.h>
-
-#cgo linux LDFLAGS: -ldl
-#cgo freebsd LDFLAGS: -ldl
 */
 import "C"
 import (
@@ -15,14 +11,18 @@ import (
 	"unsafe"
 )
 
-// Obtains pointer to a library (.so).
+// dlOpen loads the KalkanCrypt shared library with eager symbol resolution.
 func dlOpen(libName string) (unsafe.Pointer, error) {
 	cLibName := C.CString(libName)
 	defer C.free(unsafe.Pointer(cLibName))
 
-	if p := C.dlopen(cLibName, C.RTLD_LAZY); p != nil {
+	C.dlerror()
+	if p := C.dlopen(cLibName, C.RTLD_NOW|C.RTLD_LOCAL); p != nil {
 		return p, nil
 	}
 
-	return nil, fmt.Errorf("dlOpen: %s", C.GoString(C.dlerror()))
+	if errStr := C.dlerror(); errStr != nil {
+		return nil, fmt.Errorf("dlOpen: %s", C.GoString(errStr))
+	}
+	return nil, fmt.Errorf("dlOpen: failed to load %q", libName)
 }
