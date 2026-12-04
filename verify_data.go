@@ -1,72 +1,138 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-unsigned long verify_data(char *alias, int flags, char *inData, int inDataLength, unsigned char *inoutSign, int inoutSignLength, char *outData, int *outDataLen, char *outVerifyInfo, int *outVerifyInfoLen, int inCertID, char *outCert, int *outCertLength) {
-   return kc_funcs->VerifyData(alias, flags, inData, inDataLength, inoutSign, inoutSignLength, outData, outDataLen, outVerifyInfo, outVerifyInfoLen, inCertID, outCert, outCertLength);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import (
+	"bytes"
 	"unsafe"
 )
 
-const (
-	// Length of certificate returned from verification.
-	outCertLength = 64768
-	// length of certificate information returned from verification.
-	outVerifyInfoLength = 64768
-	// Length of data returned from check.
-	outDataLength = 28000
-)
-
-// Data returning by VerifyData func.
+// VerifiedData holds the certificate, verification report, and extracted payload.
 type VerifiedData struct {
 	Cert []byte
 	Info []byte
 	Data []byte
 }
 
-// Verifies signature.
+// VerifyData verifies a signature and extracts signer certificate and payload (cert index 0).
 func (m *Module) VerifyData(inSign, inData, alias string, flags Flag) (*VerifiedData, error) {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	return m.VerifyDataByCertID(inSign, inData, alias, flags, 0)
+}
 
-	// preparing variables and freeing memory when finished.
+// VerifyDataByCertID verifies a signature for a specific signer index in multi-signed CMS.
+func (m *Module) VerifyDataByCertID(inSign, inData, alias string, flags Flag, certID int) (*VerifiedData, error) {
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
 	cAlias := C.CString(alias)
 	defer C.free(unsafe.Pointer(cAlias))
+
 	cInData := C.CString(inData)
 	defer C.free(unsafe.Pointer(cInData))
-	inDataLength := len(inData)
 
-	cInSign := unsafe.Pointer(C.CString(inSign))
-	defer C.free(cInSign)
-	inputSignLength := len(inSign)
+	cInSign := C.CString(inSign)
+	defer C.free(unsafe.Pointer(cInSign))
 
-	var outData [outDataLength]byte
-	outDataLen := outDataLength
+	dataCap := max(32768, len(inSign)*2)
+	infoCap := 65536
+	certCap := 32768
 
-	var outVerifyInfo [outVerifyInfoLength]byte
-	outVerifyInfoLen := outVerifyInfoLength
+	for attempt := 0; attempt < maxRetryCount; attempt++ {
+		if dataCap > maxCGOAllocSize {
+			dataCap = maxCGOAllocSize
+		}
+		if infoCap > maxCGOAllocSize {
+			infoCap = maxCGOAllocSize
+		}
+		if certCap > maxCGOAllocSize {
+			certCap = maxCGOAllocSize
+		}
 
-	inCertID := 0
+		outData := make([]byte, dataCap)
+		outDataLen := C.int(dataCap)
 
-	var outCert [outCertLength]byte
-	outCertLen := outCertLength
+		outVerifyInfo := make([]byte, infoCap)
+		outVerifyInfoLen := C.int(infoCap)
 
-	// verifing data.
-	rc := int(C.verify_data(cAlias, C.int(flags), cInData, C.int(inDataLength), (*C.uchar)(cInSign), C.int(inputSignLength), (*C.char)(unsafe.Pointer(&outData)),
-		(*C.int)(unsafe.Pointer(&outDataLen)), (*C.char)(unsafe.Pointer(&outVerifyInfo)), (*C.int)(unsafe.Pointer(&outVerifyInfoLen)), C.int(inCertID),
-		(*C.char)(unsafe.Pointer(&outCert)), (*C.int)(unsafe.Pointer(&outCertLen)),
-	))
-	// return result anf checking for errors.
-	return &VerifiedData{
-		Cert: trimSlice(outCert[:]),
-		Info: trimSlice(outVerifyInfo[:]),
-		Data: trimSlice(outData[:]),
-	}, m.wrapError(rc)
+		outCert := make([]byte, certCap)
+		outCertLen := C.int(certCap)
+
+		rc := C.kc_verify_data(
+			cAlias,
+			C.int(flags),
+			cInData,
+			C.int(len(inData)),
+			(*C.uchar)(unsafe.Pointer(cInSign)),
+			C.int(len(inSign)),
+			(*C.char)(unsafe.Pointer(&outData[0])),
+			&outDataLen,
+			(*C.char)(unsafe.Pointer(&outVerifyInfo[0])),
+			&outVerifyInfoLen,
+			C.int(certID),
+			(*C.char)(unsafe.Pointer(&outCert[0])),
+			&outCertLen,
+		)
+
+		if ErrorCode(rc) == ErrorCodeBufferTooSmall {
+			grew := false
+			if next := int(outDataLen); next > dataCap {
+				dataCap = next + 1024
+				grew = true
+			}
+			if next := int(outVerifyInfoLen); next > infoCap {
+				infoCap = next + 1024
+				grew = true
+			}
+			if next := int(outCertLen); next > certCap {
+				certCap = next + 1024
+				grew = true
+			}
+			if !grew {
+				dataCap *= 2
+				infoCap *= 2
+				certCap *= 2
+			}
+			if dataCap > maxCGOAllocSize && infoCap > maxCGOAllocSize && certCap > maxCGOAllocSize {
+				return nil, m.wrapErrorLocked(rc)
+			}
+			continue
+		}
+
+		if err := m.wrapErrorLocked(rc); err != nil {
+			return nil, err
+		}
+
+		actualDataLen := clampLen(int(outDataLen), len(outData))
+		actualInfoLen := clampLen(int(outVerifyInfoLen), len(outVerifyInfo))
+		actualCertLen := clampLen(int(outCertLen), len(outCert))
+
+		var resData []byte
+		if flags&FlagDetachedSign == 0 && actualDataLen > 0 {
+			if flags&(FlagOutBase64|FlagOutPEM) != 0 {
+				resData = bytes.Clone(cTextBytes(outData[:actualDataLen]))
+			} else {
+				resData = bytes.Clone(outData[:actualDataLen])
+			}
+		}
+
+		var resCert []byte
+		if actualCertLen > 0 {
+			if flags&FlagOutDER != 0 {
+				resCert = bytes.Clone(outCert[:actualCertLen])
+			} else {
+				resCert = bytes.Clone(cTextBytes(outCert[:actualCertLen]))
+			}
+		}
+
+		return &VerifiedData{
+			Cert: resCert,
+			Info: bytes.Clone(cTextBytes(outVerifyInfo[:actualInfoLen])),
+			Data: resData,
+		}, nil
+	}
+
+	return nil, m.wrapErrorLocked(C.ulong(ErrorCodeBufferTooSmall))
 }
