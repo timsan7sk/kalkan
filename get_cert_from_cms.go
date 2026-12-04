@@ -1,32 +1,36 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-long get_cert_from_cms(char *inCMS, int inCMSLen, int inSignId, int flags, char *outCert, int *outCertLength) {
-	return kc_funcs->KC_GetCertFromCMS(inCMS, inCMSLen, inSignId, flags, outCert, outCertLength);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import "unsafe"
 
-// Obtains a certificate from a signature in CMS format.
+// GetCertFromCMS extracts a signer certificate from a CMS signature.
 func (m *Module) GetCertFromCMS(cms string, signID int, flag Flag) (string, error) {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	// preparing variable and freeing memory when finished.
 	cCMS := C.CString(cms)
 	defer C.free(unsafe.Pointer(cCMS))
-	outCertLen := 32768
-	outCert := C.malloc(C.ulong(C.sizeof_uchar * outCertLen))
-	defer C.free(outCert)
 
-	// gitting certificate from cms.
-	rc := int(C.get_cert_from_cms(cCMS, C.int(len(cms)), C.int(signID), C.int(int(flag)), (*C.char)(outCert), (*C.int)(unsafe.Pointer(&outCertLen))))
-	// return result checking for errors.
-	return C.GoString((*C.char)(outCert)), m.wrapError(rc)
+	out, rc := callWithGrowingBuffer(32768, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_get_cert_from_cms(
+			cCMS,
+			C.int(len(cms)),
+			C.int(signID),
+			C.int(flag),
+			(*C.char)(unsafe.Pointer(&buf[0])),
+			outLen,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
+		return "", err
+	}
+
+	if flag&FlagOutDER != 0 {
+		return string(out), nil
+	}
+	return cTextFromBytes(out), nil
 }
