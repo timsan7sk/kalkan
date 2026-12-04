@@ -1,24 +1,22 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-	int load_key_store(int storage, char *password, int passLen, char *container, int containerLen, char *alias) {
-		return kc_funcs->KC_LoadKeyStore(storage, password, passLen, container, containerLen, alias);
-	}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import "unsafe"
 
-// Loads keys/certificates from storage.
+// LoadKeyStore loads keys and certificates from a storage container.
 func (m *Module) LoadKeyStore(path, pwd, alias string, storeType StoreType) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
 	cPwd := C.CString(pwd)
-	defer C.free(unsafe.Pointer(cPwd))
+	defer func() {
+		C.kc_secure_zero(unsafe.Pointer(cPwd), C.size_t(len(pwd)))
+		C.free(unsafe.Pointer(cPwd))
+	}()
 
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
@@ -26,7 +24,14 @@ func (m *Module) LoadKeyStore(path, pwd, alias string, storeType StoreType) erro
 	cAlias := C.CString(alias)
 	defer C.free(unsafe.Pointer(cAlias))
 
-	rc := int(C.load_key_store(C.int(int(storeType)), cPwd, C.int(len(pwd)), cPath, C.int(len(path)), cAlias))
+	rc := C.kc_load_key_store(
+		C.int(storeType),
+		cPwd,
+		C.int(len(pwd)),
+		cPath,
+		C.int(len(path)),
+		cAlias,
+	)
 
-	return m.wrapError(rc)
+	return m.wrapErrorLocked(rc)
 }
