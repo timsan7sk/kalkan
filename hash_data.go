@@ -1,19 +1,13 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include <string.h>
-#include "KalkanCrypt.h"
-
-unsigned long hash_data(char *algorithm, int flags, char *inData, int inDataLength, unsigned char *outData, int *outDataLength) {
-	return kc_funcs->HashData(algorithm, flags, inData, inDataLength, outData, outDataLength);
- }
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import "unsafe"
 
-// Hasing algorithm.
+// HashAlg identifies a KalkanCrypt hashing algorithm.
 type HashAlg string
 
 const (
@@ -22,25 +16,33 @@ const (
 	HashAlgGOST15 HashAlg = "Gost34311_15"
 )
 
-// Hashes data.
+// HashData computes the hash of inData using the specified algorithm and flags.
 func (m *Module) HashData(alg HashAlg, flags Flag, inData string) (string, error) {
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	cAlg := C.CString(string(alg))
 	defer C.free(unsafe.Pointer(cAlg))
 
 	cInData := C.CString(inData)
 	defer C.free(unsafe.Pointer(cInData))
-	inDataLength := len(inData)
 
-	outDataLength := 2000
-	outData := C.malloc(C.ulong(C.sizeof_uchar * outDataLength))
-	defer C.free(outData)
-	C.memset(outData, 0, C.ulong(C.sizeof_uchar*outDataLength))
+	out, rc := callWithGrowingBuffer(2048, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_hash_data(
+			cAlg,
+			C.int(flags),
+			cInData,
+			C.int(len(inData)),
+			(*C.uchar)(unsafe.Pointer(&buf[0])),
+			outLen,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
+		return "", err
+	}
 
-	rc := int(C.hash_data(cAlg, C.int(int(flags)), cInData, C.int(inDataLength), (*C.uchar)(outData), (*C.int)(unsafe.Pointer(&outDataLength))))
-
-	return C.GoString((*C.char)(outData)), m.wrapError(rc)
-
+	if flags&(FlagOutBase64|FlagOutPEM) != 0 {
+		return cTextFromBytes(out), nil
+	}
+	return string(out), nil
 }
