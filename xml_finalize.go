@@ -1,19 +1,17 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-void xml_finalize() {
-	kc_funcs->KC_XMLFinalize();
-}
+#include "bridge.h"
 */
 import "C"
 
-// Frees memory and terminates the library with modules responsible for parsing,
-// signing and checking data in XML format. No need to call each time when signing.
-// Can only be called once after the cycle of signing XML files.
+// XMLFinalize frees memory allocated by XML parsing, signing, and verification modules.
 func (m *Module) XMLFinalize() {
-	C.xml_finalize()
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
+	if !initialized {
+		return
+	}
+	C.kc_xml_finalize()
 }
