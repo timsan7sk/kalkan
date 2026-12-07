@@ -12,20 +12,18 @@ import (
 
 const (
 	// DefaultSignFlags signs raw draft payloads and returns Base64 output.
-	// Note: FlagNoCheckCertTime is intentionally omitted so expired signing
-	// certificates are not silently accepted.
 	DefaultSignFlags kalkan.Flag = kalkan.FlagSignDraft | kalkan.FlagOutBase64
 
 	// DefaultVerifyFlags verifies detached draft Base64 signatures.
 	DefaultVerifyFlags kalkan.Flag = kalkan.FlagSignDraft | kalkan.FlagInBase64
 )
 
-// Signer abstracts the signing operation of *kalkan.Module for testability.
+// Signer abstracts *kalkan.Module signing for testability.
 type Signer interface {
 	SignData(inSign, inData, alias string, flag kalkan.Flag) (string, error)
 }
 
-// Verifier abstracts the verification operation of *kalkan.Module for testability.
+// Verifier abstracts *kalkan.Module verification for testability.
 type Verifier interface {
 	VerifyData(inSign, inData, alias string, flags kalkan.Flag) (*kalkan.VerifiedData, error)
 }
@@ -35,46 +33,59 @@ type Token struct {
 	Header    Header      // First segment (JOSE header).
 	Claims    Claims      // Second segment (JWT claims set).
 	Module    Signer      // KalkanCrypt signer (e.g. *kalkan.Module).
-	Alias     string      // Optional keystore alias (empty uses default key).
+	Alias     string      // Optional keystore alias.
 	Flags     kalkan.Flag // Optional signing flags (0 uses DefaultSignFlags).
-	Signature string      // Third segment (Base64URL without padding).
+	URLSafe   bool        // True uses Base64URL without padding (RFC 7515); false uses standard Base64.
+	Signature string      // Third segment encoded according to URLSafe.
 	Valid     bool        // True after a successful Verify call.
 
 	signedInput string // Signing input recorded during Sign().
 	rawInput    string // Exact wire signing input recorded during Parse().
 }
 
-// New creates a new Token with default JWT/GOST15 header, claims, and signer.
-func New(claims Claims, mod Signer) *Token {
+// New creates a Token with default JWT/GOST15 header and explicit encoding mode.
+// Pass urlSafe=true for standard RFC 7515/7519 URL-safe tokens (recommended).
+func New(claims Claims, mod Signer, urlSafe bool) *Token {
 	return &Token{
 		Header: Header{
-			"typ": TypeJWT,
-			"alg": AlgGOST15,
+			HeaderParamTyp: TypeJWT,
+			HeaderParamAlg: AlgGOST15,
 		},
-		Claims: claims,
-		Module: mod,
-		Flags:  DefaultSignFlags,
+		Claims:  claims,
+		Module:  mod,
+		Flags:   DefaultSignFlags,
+		URLSafe: urlSafe,
 	}
 }
 
-// Parse decodes a compact JWS/JWT string without verifying its cryptographic signature.
-// Call Verify on the returned Token before trusting its claims.
-func Parse(tokenString string) (*Token, error) {
+// Parse decodes a compact JWT string using the specified encoding mode without
+// verifying its cryptographic signature. Call Verify before trusting claims.
+func Parse(tokenString string, urlSafe bool) (*Token, error) {
 	parts := strings.Split(tokenString, ".")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return nil, ErrTokenMalformed
 	}
 
-	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	enc := encodingFor(urlSafe)
+	for i, part := range parts {
+		if !isValidSegment(part, urlSafe) {
+			return nil, fmt.Errorf("%w: segment %d contains invalid characters for urlSafe=%t", ErrTokenMalformed, i, urlSafe)
+		}
+	}
+
+	headerBytes, err := enc.DecodeString(parts[0])
 	if err != nil {
 		return nil, fmt.Errorf("%w: decode header: %w", ErrTokenMalformed, err)
 	}
 	var header Header
-	if err := json.Unmarshal(headerBytes, &header); err != nil || header.IsEmpty() {
-		return nil, fmt.Errorf("%w: invalid header JSON", ErrTokenMalformed)
+	if err := json.Unmarshal(headerBytes, &header); err != nil {
+		return nil, fmt.Errorf("%w: invalid header JSON: %w", ErrTokenMalformed, err)
+	}
+	if err := header.Validate(); err != nil {
+		return nil, err
 	}
 
-	claimsBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	claimsBytes, err := enc.DecodeString(parts[1])
 	if err != nil {
 		return nil, fmt.Errorf("%w: decode claims: %w", ErrTokenMalformed, err)
 	}
@@ -83,13 +94,14 @@ func Parse(tokenString string) (*Token, error) {
 		return nil, fmt.Errorf("%w: invalid claims JSON: %w", ErrTokenMalformed, err)
 	}
 
-	if _, err := base64.RawURLEncoding.DecodeString(parts[2]); err != nil {
+	if _, err := enc.DecodeString(parts[2]); err != nil {
 		return nil, fmt.Errorf("%w: decode signature: %w", ErrTokenMalformed, err)
 	}
 
 	return &Token{
 		Header:    header,
 		Claims:    claims,
+		URLSafe:   urlSafe,
 		Signature: parts[2],
 		rawInput:  parts[0] + "." + parts[1],
 	}, nil
@@ -99,8 +111,8 @@ func (t *Token) stringForSign() (string, error) {
 	if t == nil {
 		return "", ErrTokenMalformed
 	}
-	if t.Header.IsEmpty() {
-		return "", ErrEmptyHeader
+	if err := t.Header.Validate(); err != nil {
+		return "", err
 	}
 	if t.Claims.IsEmpty() {
 		return "", ErrEmptyClaims
@@ -114,11 +126,13 @@ func (t *Token) stringForSign() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(c), nil
+
+	enc := encodingFor(t.URLSafe)
+	return enc.EncodeToString(h) + "." + enc.EncodeToString(c), nil
 }
 
-// Sign computes the cryptographic signature over Base64URL(header).Base64URL(claims)
-// and stores it in t.Signature.
+// Sign computes the signature over encoded(header).encoded(claims) and stores
+// the encoded signature in t.Signature according to t.URLSafe.
 func (t *Token) Sign() error {
 	if t == nil {
 		return ErrTokenMalformed
@@ -142,7 +156,7 @@ func (t *Token) Sign() error {
 		return err
 	}
 
-	sigBytes, err := decodeBase64(sigBase64)
+	sigBytes, err := decodeKalkanBase64(sigBase64)
 	if err != nil {
 		return fmt.Errorf("%w: decode kalkan signature: %w", ErrTokenMalformed, err)
 	}
@@ -150,14 +164,14 @@ func (t *Token) Sign() error {
 		return ErrEmptySignature
 	}
 
-	t.Signature = base64.RawURLEncoding.EncodeToString(sigBytes)
+	t.Signature = encodingFor(t.URLSafe).EncodeToString(sigBytes)
 	t.signedInput = data
 	t.rawInput = ""
 	t.Valid = false
 	return nil
 }
 
-// SignedString signs the token and returns the compact serialized JWT string.
+// SignedString signs the token and returns the serialized JWT string.
 func (t *Token) SignedString() (string, error) {
 	if err := t.Sign(); err != nil {
 		return "", err
@@ -173,6 +187,9 @@ func (t *Token) GetToken() (string, error) {
 	if t.Signature == "" {
 		return "", ErrEmptySignature
 	}
+	if !isValidSegment(t.Signature, t.URLSafe) {
+		return "", fmt.Errorf("%w: signature violates urlSafe=%t encoding", ErrTokenMalformed, t.URLSafe)
+	}
 	if t.rawInput != "" {
 		return t.rawInput + "." + t.Signature, nil
 	}
@@ -187,8 +204,8 @@ func (t *Token) GetToken() (string, error) {
 	return hc + "." + t.Signature, nil
 }
 
-// Verify checks the cryptographic signature using v and validates Claims against now.
-// When the token was created by Parse, verification runs over the exact raw wire bytes.
+// Verify validates the JOSE header, checks the cryptographic signature via v,
+// and validates Claims against now.
 func (t *Token) Verify(v Verifier, now time.Time, verifyFlags kalkan.Flag, opts ...ValidateOption) error {
 	if t == nil {
 		return ErrTokenMalformed
@@ -198,11 +215,17 @@ func (t *Token) Verify(v Verifier, now time.Time, verifyFlags kalkan.Flag, opts 
 	if v == nil {
 		return ErrTokenUnverifiable
 	}
+	if err := t.Header.Validate(); err != nil {
+		return err
+	}
 	if t.Signature == "" {
 		return ErrEmptySignature
 	}
+	if !isValidSegment(t.Signature, t.URLSafe) {
+		return fmt.Errorf("%w: signature violates urlSafe=%t encoding", ErrTokenMalformed, t.URLSafe)
+	}
 
-	sigBytes, err := base64.RawURLEncoding.DecodeString(t.Signature)
+	sigBytes, err := encodingFor(t.URLSafe).DecodeString(t.Signature)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrTokenMalformed, err)
 	}
@@ -236,7 +259,40 @@ func (t *Token) Verify(v Verifier, now time.Time, verifyFlags kalkan.Flag, opts 
 	return nil
 }
 
-func decodeBase64(s string) ([]byte, error) {
+func encodingFor(urlSafe bool) *base64.Encoding {
+	if urlSafe {
+		return base64.RawURLEncoding
+	}
+	return base64.StdEncoding
+}
+
+// isValidSegment enforces strict RFC 4648 alphabets and rejects CR/LF/whitespace,
+// which Go's encoding/base64 DecodeString otherwise ignores.
+func isValidSegment(s string, urlSafe bool) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if isAlphaNum {
+			continue
+		}
+		if urlSafe {
+			if c == '-' || c == '_' {
+				continue
+			}
+			return false
+		}
+		if c == '+' || c == '/' || c == '=' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func decodeKalkanBase64(s string) ([]byte, error) {
 	clean := strings.TrimSpace(s)
 	if b, err := base64.StdEncoding.DecodeString(clean); err == nil {
 		return b, nil
