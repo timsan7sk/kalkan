@@ -1,104 +1,113 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-static inline int x509_certificate_get_info(char *inCert, int inCertLength, int propId, char *outData, int *outDataLength) {
-    if (kc_funcs == NULL || kc_funcs->X509CertificateGetInfo == NULL) {
-        return -1;
-    }
-    return kc_funcs->X509CertificateGetInfo(inCert, inCertLength, propId, (unsigned char*)outData, outDataLength);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import (
 	"fmt"
-	"reflect"
-	"strconv"
 	"unsafe"
 )
 
-// X509CertificateGetInfo извлекает сырые данные из сертификата.
-// Реализована защита от Buffer Overread и оптимизированное управление памятью через сборщик мусора Go.
+// X509CertificateGetInfo extracts a single property from a certificate.
 func (m *Module) X509CertificateGetInfo(inCert string, prop CertProp) (string, error) {
 	if !prop.IsExist() {
 		return "", fmt.Errorf("invalid or unsupported property ID: %d", prop)
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
 	cInCert := C.CString(inCert)
 	defer C.free(unsafe.Pointer(cInCert))
 
-	buf := make([]byte, 32768)
-	outLen := C.int(len(buf))
+	return m.x509CertGetInfoLocked(cInCert, C.int(len(inCert)), prop)
+}
 
-	// Вызов C-моста, передаем адрес базового массива слайса
-	rc := int(C.x509_certificate_get_info(
-		cInCert,
-		C.int(len(inCert)),
-		C.int(prop),
-		(*C.char)(unsafe.Pointer(&buf[0])),
-		&outLen,
-	))
-
-	if err := m.wrapError(rc); err != nil {
+func (m *Module) x509CertGetInfoLocked(cInCert *C.char, inCertLen C.int, prop CertProp) (string, error) {
+	out, rc := callWithGrowingBuffer(32768, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_x509_cert_get_info(
+			cInCert,
+			inCertLen,
+			C.int(prop),
+			(*C.uchar)(unsafe.Pointer(&buf[0])),
+			outLen,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
 		return "", err
 	}
 
-	actualLen := int(outLen)
-	if actualLen <= 0 {
-		return "", nil
-	}
-
-	return C.GoString((*C.char)(unsafe.Pointer(&buf[0]))), nil
+	return cTextFromBytes(out), nil
 }
 
-// X509CertificateGetSummary заполняет структуру Summary с использованием рефлексивного обхода (AST-like traversal).
+// X509CertificateGetSummary extracts all standard NCA RK fields under a single lock.
 func (m *Module) X509CertificateGetSummary(inCert string) (*Summary, error) {
-	s := &Summary{}
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	// Инициация рекурсивного обхода (Reflection Engine)
-	m.populateTags(reflect.ValueOf(s).Elem(), inCert)
+	cInCert := C.CString(inCert)
+	defer C.free(unsafe.Pointer(cInCert))
+	certLen := C.int(len(inCert))
+
+	// Fail fast on uninitialized library or unparseable certificate.
+	subjectDN, err := m.x509CertGetInfoLocked(cInCert, certLen, CertPropSubjectDN)
+	if err != nil {
+		return nil, err
+	}
+
+	getRaw := func(prop CertProp) string {
+		v, err := m.x509CertGetInfoLocked(cInCert, certLen, prop)
+		if err != nil {
+			return ""
+		}
+		return v
+	}
+	getTrimmed := func(prop CertProp) string {
+		return TrimAtEqual(getRaw(prop))
+	}
+
+	subjOrgName := getTrimmed(CertPropSubjectOrgName)
+	subjOrgUnit := getTrimmed(CertPropSubjectOrgUnitName)
+
+	s := &Summary{
+		CertSubject: CertSubject{
+			CommonName: getTrimmed(CertPropSubjectCommonName),
+			GivenName:  getTrimmed(CertPropSubjectGivenName),
+			LastName:   getTrimmed(CertPropSubjectSurname),
+			Country:    getTrimmed(CertPropSubjectCountryName),
+			IIN:        getTrimmed(CertPropSubjectSerialNumber),
+			DN:         subjectDN,
+			Locality:   getTrimmed(CertPropSubjectLocalityName),
+			OrgName:    subjOrgName,
+			OrgUnit:    subjOrgUnit,
+			BC:         getTrimmed(CertPropSubjectBC),
+			DC:         getTrimmed(CertPropSubjectDC),
+			Email:      getTrimmed(CertPropSubjectEmail),
+		},
+		CertOrganization: CertOrganization{
+			OrgName:     subjOrgName,
+			BIN:         extractBIN(subjOrgUnit),
+			SubjectRole: getRaw(CertPropPoliciesID),
+		},
+		CertIssuer: CertIssuer{
+			CommonName: getTrimmed(CertPropIssuerCommonName),
+			Country:    getTrimmed(CertPropIssuerCountryName),
+			Locality:   getTrimmed(CertPropIssuerLocalityName),
+			OrgName:    getTrimmed(CertPropIssuerOrgName),
+			OrgUnit:    getTrimmed(CertPropIssuerOrgUnitName),
+			DN:         getRaw(CertPropIssuerDN),
+		},
+		KeyUsage:     getTrimmed(CertPropKeyUsage),
+		ExtKeyUsage:  getRaw(CertPropExtKeyUsage),
+		NotBefore:    getTrimmed(CertPropNotBefore),
+		NotAfter:     getTrimmed(CertPropNotAfter),
+		PublicKey:    getRaw(CertPropPubKey),
+		SerialNumber: getTrimmed(CertPropCertSN),
+		OCSP:         getRaw(CertPropOCSP),
+	}
 
 	s.Init()
 	return s, nil
-}
-
-// populateTags — функция обхода структуры.
-func (m *Module) populateTags(v reflect.Value, inCert string) {
-	t := v.Type()
-
-	for i := 0; i < v.NumField(); i++ {
-		fieldValue := v.Field(i)
-		fieldType := t.Field(i)
-
-		// Если поле является встраиваемой структурой (например, CertSubject), спускаемся рекурсивно.
-		if fieldType.Anonymous && fieldValue.Kind() == reflect.Struct {
-			m.populateTags(fieldValue, inCert)
-			continue
-		}
-
-		tag := fieldType.Tag.Get("cert_prop")
-		if tag == "" {
-			continue
-		}
-
-		n, err := strconv.ParseInt(tag, 0, 64)
-		if err != nil {
-			continue
-		}
-
-		cp := CertProp(n)
-		if cp.IsExist() {
-			val, err := m.X509CertificateGetInfo(inCert, cp)
-
-			if err == nil && val != "" && fieldValue.CanSet() && fieldValue.Kind() == reflect.String {
-				fieldValue.SetString(TrimAtEqual(val))
-			}
-		}
-	}
 }
