@@ -51,7 +51,6 @@ func (m *Module) X509CertificateGetSummary(inCert string) (*Summary, error) {
 	defer C.free(unsafe.Pointer(cInCert))
 	certLen := C.int(len(inCert))
 
-	// Fail fast on uninitialized library or unparseable certificate.
 	subjectDN, err := m.x509CertGetInfoLocked(cInCert, certLen, CertPropSubjectDN)
 	if err != nil {
 		return nil, err
@@ -78,6 +77,7 @@ func (m *Module) X509CertificateGetSummary(inCert string) (*Summary, error) {
 			LastName:   getTrimmed(CertPropSubjectSurname),
 			Country:    getTrimmed(CertPropSubjectCountryName),
 			IIN:        getTrimmed(CertPropSubjectSerialNumber),
+			UID:        extractUID(subjectDN),
 			DN:         subjectDN,
 			Locality:   getTrimmed(CertPropSubjectLocalityName),
 			OrgName:    subjOrgName,
@@ -87,9 +87,8 @@ func (m *Module) X509CertificateGetSummary(inCert string) (*Summary, error) {
 			Email:      getTrimmed(CertPropSubjectEmail),
 		},
 		CertOrganization: CertOrganization{
-			OrgName:     subjOrgName,
-			BIN:         extractBIN(subjOrgUnit),
-			SubjectRole: getRaw(CertPropPoliciesID),
+			OrgName: subjOrgName,
+			BIN:     extractBIN(subjOrgUnit),
 		},
 		CertIssuer: CertIssuer{
 			CommonName: getTrimmed(CertPropIssuerCommonName),
@@ -101,6 +100,7 @@ func (m *Module) X509CertificateGetSummary(inCert string) (*Summary, error) {
 		},
 		KeyUsage:     getTrimmed(CertPropKeyUsage),
 		ExtKeyUsage:  getRaw(CertPropExtKeyUsage),
+		PolicyID:     getRaw(CertPropPoliciesID),
 		NotBefore:    getTrimmed(CertPropNotBefore),
 		NotAfter:     getTrimmed(CertPropNotAfter),
 		PublicKey:    getRaw(CertPropPubKey),
