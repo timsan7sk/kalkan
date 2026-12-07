@@ -1,33 +1,28 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-unsigned long get_certificates_list(char *certificates, unsigned long *cert_count) {
-    return kc_funcs->KC_GetCertificatesList(certificates, cert_count);
-}
+#include "bridge.h"
 */
 import "C"
 import "unsafe"
 
-// Obtains a list of certificates as a string and their number.
+// GetCertList returns the list of available certificates and their count.
 func (m *Module) GetCertList() (string, int, error) {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// preparing variable and freeing memory when finished.
-	var count int
-	certsLen := 4096
-	cCerts := C.malloc(C.ulong(C.sizeof_char * certsLen))
-	defer C.free(cCerts)
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	rc := int(C.get_certificates_list((*C.char)(cCerts), (*C.ulong)(unsafe.Pointer(&count))))
+	// KC_GetCertificatesList does not accept a buffer length parameter in C API;
+	// allocate a generous zero-initialized buffer to mitigate overflow risk.
+	buf := make([]byte, 65536)
+	var count C.ulong
 
-	err := m.wrapError(rc)
-	if err != nil {
+	rc := C.kc_get_certificates_list(
+		(*C.char)(unsafe.Pointer(&buf[0])),
+		&count,
+	)
+	if err := m.wrapErrorLocked(rc); err != nil {
 		return "", 0, err
 	}
-	return C.GoString((*C.char)(cCerts)), count, nil
+
+	return cTextFromBytes(buf), int(count), nil
 }
