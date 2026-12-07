@@ -1,0 +1,10 @@
+{
+  "lib_name": "libkalkancryptwr-64.so.2",
+  "p12_path": "testdata/nca_is.p12",
+  "password_file": "testdata/pwd_is.txt",
+  "cert_file": "testdata/GOST512.crt",
+  "use_prod": false,
+  "network": false,
+  "stress": false,
+  "hw_token": false
+}
