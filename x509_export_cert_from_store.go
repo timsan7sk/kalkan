@@ -1,37 +1,39 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-int X509_export_certificate_from_store(char *alias, int flag, char *outCert, int *outCertLength) {
-    return kc_funcs->X509ExportCertificateFromStore(alias, flag, outCert, outCertLength);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
-import (
-	"unsafe"
-)
+import "unsafe"
 
-// Exports a certificate from the store.
+// X509ExportCertificateFromStore exports a certificate from the loaded keystore.
 func (m *Module) X509ExportCertificateFromStore(alias string) (string, error) {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	return m.X509ExportCertificateFromStoreWithFlags(alias, 0)
+}
 
-	flags := 0
-	outCertLen := 32768
+// X509ExportCertificateFromStoreWithFlags exports a certificate with explicit flags.
+func (m *Module) X509ExportCertificateFromStoreWithFlags(alias string, flags Flag) (string, error) {
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	// preparing variable and freeing memory when finished.
-	cert := C.malloc(C.ulong(C.sizeof_char * outCertLen))
-	defer C.free(cert)
 	cAlias := C.CString(alias)
 	defer C.free(unsafe.Pointer(cAlias))
 
-	// exporting certificate fro the store.
-	rc := int(C.X509_export_certificate_from_store(cAlias, C.int(flags), (*C.char)(cert), (*C.int)(unsafe.Pointer(&outCertLen))))
+	out, rc := callWithGrowingBuffer(32768, func(buf []byte, outLen *C.int) C.ulong {
+		return C.kc_x509_export_cert_from_store(
+			cAlias,
+			C.int(flags),
+			(*C.char)(unsafe.Pointer(&buf[0])),
+			outLen,
+		)
+	})
+	if err := m.wrapErrorLocked(rc); err != nil {
+		return "", err
+	}
 
-	// returning result and checking for errors.
-	return C.GoString((*C.char)(cert)), m.wrapError(rc)
+	if flags&FlagOutDER != 0 {
+		return string(out), nil
+	}
+	return cTextFromBytes(out), nil
 }
