@@ -1,33 +1,27 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-unsigned long get_token(unsigned long storage, char *tokens, unsigned long *tk_count) {
-	return kc_funcs->KC_GetTokens(storage, tokens, tk_count);
-}
+#include "bridge.h"
 */
 import "C"
 import "unsafe"
 
-// Obtains a string of connected storage devices.
+// GetToken returns connected token identifiers for the given storage type.
 func (m *Module) GetToken(store StoreType) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	cToken := C.malloc(C.ulong(C.sizeof_char * 8192))
-	defer C.free(cToken)
-	count := uint64(0)
+	buf := make([]byte, 16384)
+	var count C.ulong
 
-	rc := int(C.get_token(C.ulong(uint(store)), (*C.char)(cToken), (*C.ulong)(unsafe.Pointer(&count))))
-
-	err := m.wrapError(rc)
-	if err != nil {
+	rc := C.kc_get_tokens(
+		C.ulong(store),
+		(*C.char)(unsafe.Pointer(&buf[0])),
+		&count,
+	)
+	if err := m.wrapErrorLocked(rc); err != nil {
 		return "", err
 	}
 
-	return C.GoString((*C.char)(cToken)), nil
-
+	return cTextFromBytes(buf), nil
 }
