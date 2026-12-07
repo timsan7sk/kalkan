@@ -5,3 +5,4 @@
 **/*.cer
 **/*.crt
 **/*.core
+**/config.local.json
