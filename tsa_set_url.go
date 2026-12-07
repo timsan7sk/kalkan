@@ -1,13 +1,8 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-void set_tsa_url(char *tsaurl) {
-    kc_funcs->KC_TSASetUrl(tsaurl);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
 import (
@@ -15,20 +10,22 @@ import (
 	"unsafe"
 )
 
-// Sets the TSA service address.
+// TSASetURL configures the Time Stamping Authority (TSA) endpoint URL.
 func (m *Module) TSASetURL(tsaURL string) error {
-	// checking URL is valid.
-	_, err := url.ParseRequestURI(tsaURL)
-	if err != nil {
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
+	return m.tsaSetURLLocked(tsaURL)
+}
+
+func (m *Module) tsaSetURLLocked(tsaURL string) error {
+	if _, err := url.ParseRequestURI(tsaURL); err != nil {
 		return err
 	}
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// preparing variable and freeing memory when finished.
+
 	cURL := C.CString(tsaURL)
 	defer C.free(unsafe.Pointer(cURL))
-	// set up a TSA service address.
-	C.set_tsa_url(cURL)
+
+	C.kc_tsa_set_url(cURL)
 	return nil
 }
