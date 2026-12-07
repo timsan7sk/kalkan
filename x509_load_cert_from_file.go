@@ -1,32 +1,24 @@
 package kalkan
 
 /*
-#cgo LDFLAGS: -ldl
-#include <dlfcn.h>
-#include "KalkanCrypt.h"
-
-int x509_load_certificate_from_file(char *certPath, int certType) {
-    return kc_funcs->X509LoadCertificateFromFile(certPath, certType);
-}
+#include <stdlib.h>
+#include "bridge.h"
 */
 import "C"
-import (
-	"unsafe"
-)
+import "unsafe"
 
-// Loads cerificate from file.
+// X509LoadCertificateFromFile loads a certificate from a filesystem path.
 func (m *Module) X509LoadCertificateFromFile(certPath string, certType CertType) error {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	globalMu.Lock()
+	defer globalMu.Unlock()
 
-	// preparing variable and freeing memory when finished.
+	return m.x509LoadCertificateFromFileLocked(certPath, certType)
+}
+
+func (m *Module) x509LoadCertificateFromFileLocked(certPath string, certType CertType) error {
 	cCertPath := C.CString(certPath)
 	defer C.free(unsafe.Pointer(cCertPath))
 
-	// loading certificate.
-	rc := int(C.x509_load_certificate_from_file(cCertPath, C.int(int(certType))))
-
-	// checking for errors.
-	return m.wrapError(rc)
+	rc := C.kc_x509_load_cert_from_file(cCertPath, C.int(certType))
+	return m.wrapErrorLocked(rc)
 }
