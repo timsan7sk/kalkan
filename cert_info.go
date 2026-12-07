@@ -1,15 +1,14 @@
 package kalkan
 
-import (
-	"strings"
-)
+import "strings"
 
 const (
 	OwnerIndividual   = "individual"   // Certificate of an individual.
-	OwnerOrganization = "organization" // Certificate of legal entity.
+	OwnerOrganization = "organization" // Certificate of a legal entity.
 )
 
-// see: https://adilet.zan.kz/rus/docs/V2000021440
+// NCA RK certificate role OIDs (Order No. 21440):
+// https://adilet.zan.kz/rus/docs/V2000021440
 const (
 	oidSubjectIndividual      = "1.2.398.3.3.4.1.1"
 	oidSubjectRoleCEO         = "1.2.398.3.3.4.1.2.1"
@@ -18,6 +17,9 @@ const (
 	oidSubjectRoleHR          = "1.2.398.3.3.4.1.2.4"
 	oidSubjectRoleEmployee    = "1.2.398.3.3.4.1.2.5"
 )
+
+// CertSubjectRole identifies the legal entity signing role in NCA RK certificates.
+type CertSubjectRole int
 
 const (
 	CertSubjectRoleUndefined CertSubjectRole = iota
@@ -30,49 +32,56 @@ const (
 
 type (
 	Summary struct {
-		Owner string `cert_prop:"0x00000815"` // Defines the form of ownership of the certificate owner.
+		Owner string
+		Role  CertSubjectRole
 		CertSubject
 		CertOrganization
 		CertIssuer
-		PublicKey    string `cert_prop:"0x0000081d"` // CertPropPubKey
-		SerialNumber string `cert_prop:"0x00000819"` // CertPropCertSN
-		OCSP         string `cert_prop:"0x0000081f"` // CertPropOCSP
+		KeyUsage     string
+		ExtKeyUsage  string
+		NotBefore    string
+		NotAfter     string
+		PublicKey    string
+		SerialNumber string
+		OCSP         string
 	}
 
-	CertSubjectRole int
-
 	CertSubject struct {
-		CommonName string `cert_prop:"0x0000080a"` // CertPropSubjectCommonName
-		LastName   string `cert_prop:"0x0000080b"` // CertPropSubjectGivenName
-		Country    string `cert_prop:"0x00000807"` // CertPropSubjectCountryName
-		IIN        string `cert_prop:"0x0000080d"` // CertPropSubjectSerialNumber
-		DN         string `cert_prop:"0x0000081b"` // CertPropSubjectDN
-		Locality   string `cert_prop:"0x00000809"` // CertPropSubjectLocalityName
-		OrgName    string `cert_prop:"0x0000080f"` // CertPropSubjectOrgName
-		OrgUnit    string `cert_prop:"0x00000810"` // CertPropSubjectOrgUnitName
-		BC         string `cert_prop:"0x00000811"` // CertPropSubjectBC
-		DC         string `cert_prop:"0x00000812"` // CertPropSubjectDC
-		Email      string `cert_prop:"0x0000080e"` // CertPropSubjectEmail
+		CommonName string
+		GivenName  string
+		LastName   string
+		Country    string
+		IIN        string
+		DN         string
+		Locality   string
+		OrgName    string
+		OrgUnit    string
+		BC         string
+		DC         string
+		Email      string
 	}
 
 	CertOrganization struct {
-		OrgName     string `cert_prop:"0x0000080f"` // CertPropSubjectOrgName
-		BIN         string `cert_prop:"0x00000810"` // CertPropSubjectOrgUnitName
-		SubjectRole string `cert_prop:"0x0000081e"` // CertPropPoliciesID
+		OrgName     string
+		BIN         string
+		SubjectRole string
 	}
 
 	CertIssuer struct {
-		CommonName string `cert_prop:"0x00000806"` // CertPropIssuerCommonName
-		Country    string `cert_prop:"0x00000801"` // CertPropIssuerCountryName
-		Locality   string `cert_prop:"0x00000803"` // CertPropIssuerLocalityName
-		OrgName    string `cert_prop:"0x00000805"` // CertPropIssuerOrgUnitName
-		OrgUnit    string `cert_prop:"0x00000804"` // CertPropIssuerOrgName
-		DN         string `cert_prop:"0x0000081a"` // CertPropIssuerDN
+		CommonName string
+		Country    string
+		Locality   string
+		OrgName    string
+		OrgUnit    string
+		DN         string
 	}
 )
 
+// Init derives Owner and Role from extracted NCA RK fields and OIDs.
 func (s *Summary) Init() bool {
-	if s.BIN != "" {
+	s.Role = resolveSubjectRole(s.ExtKeyUsage, s.CertOrganization.SubjectRole)
+
+	if s.CertOrganization.BIN != "" || s.Role != CertSubjectRoleUndefined {
 		s.Owner = OwnerOrganization
 	} else {
 		s.Owner = OwnerIndividual
@@ -80,8 +89,36 @@ func (s *Summary) Init() bool {
 	return true
 }
 
-// TrimAtEqual извлекает значение после знака '='.
-// Алгебраическая оптимизация: использование IndexByte исключает аллокации строк (в отличие от Split).
+func resolveSubjectRole(sources ...string) CertSubjectRole {
+	for _, src := range sources {
+		if src == "" {
+			continue
+		}
+		switch {
+		case strings.Contains(src, oidSubjectRoleCEO):
+			return CertSubjectRoleCEO
+		case strings.Contains(src, oidSubjectRoleSign):
+			return CertSubjectRoleSign
+		case strings.Contains(src, oidSubjectRoleSignFinance):
+			return CertSubjectRoleSignFinance
+		case strings.Contains(src, oidSubjectRoleHR):
+			return CertSubjectRoleHR
+		case strings.Contains(src, oidSubjectRoleEmployee):
+			return CertSubjectRoleEmployee
+		}
+	}
+	return CertSubjectRoleUndefined
+}
+
+func extractBIN(orgUnit string) string {
+	val := strings.TrimSpace(TrimAtEqual(orgUnit))
+	if strings.HasPrefix(strings.ToUpper(val), "BIN") && len(val) > 3 {
+		return val
+	}
+	return ""
+}
+
+// TrimAtEqual extracts the value following the first '=' character.
 func TrimAtEqual(s string) string {
 	if idx := strings.IndexByte(s, '='); idx >= 0 {
 		return s[idx+1:]
