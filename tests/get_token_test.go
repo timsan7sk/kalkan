@@ -2,13 +2,23 @@ package tests
 
 import (
 	"testing"
+
+	"pki.gov.kz/go/kalkan"
 )
 
-// TODO: fix test.
 func TestGetToken(t *testing.T) {
-	// _, err := mod.GetToken(kalkan.StoreTypeKazToken)
-	// if err != nil {
-	// 	t.Fatal(err)
-	// }
+	requireIntegration(t)
+	if !cfg.HWToken {
+		t.Skip("pass -hw-token flag or set hw_token:true in config to run hardware token test")
+	}
 
+	tokens, err := mod.GetToken(kalkan.StoreTypeKazToken)
+	if err != nil {
+		code, ok := kalkan.GetErrorCode(err)
+		if ok && (code == kalkan.ErrorCodeNoTokenFound || code == kalkan.ErrorCodeReaderNotFound) {
+			t.Skipf("no hardware token connected: %v", err)
+		}
+		t.Fatalf("GetToken failed: %v", err)
+	}
+	t.Logf("connected tokens: %s", tokens)
 }
