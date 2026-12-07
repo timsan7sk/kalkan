@@ -1,44 +1,111 @@
 package kalkan
 
-// #cgo LDFLAGS: -ldl
-// #include <dlfcn.h>
-// #include <strings.h>
-// #include "KalkanCrypt.h"
-//
-// int x509_validate_certificate(char *inCert, int inCertLength, int validType, char *validPath, long long checkTime, char *outInfo, int *outInfoLength, int flags, char* getResp, int *getRespLength) {
-//     int rc = kc_funcs->X509ValidateCertificate(inCert, inCertLength, validType, validPath, checkTime, outInfo, outInfoLength, flags, getResp, getRespLength);
-//     for(size_t i = 0; i < *outInfoLength-1; i++)
-//         if(outInfo[i] == '\r' && outInfo[i+1] != '\n') outInfo[i] = '\n';
-//     return rc;
-// }
+/*
+#include <stdlib.h>
+#include "bridge.h"
+*/
 import "C"
 import (
+	"bytes"
+	"strings"
 	"unsafe"
 )
 
-// Validates the certificate.
+// X509ValidateCertificate validates a certificate via OCSP, CRL, or chain check.
 func (m *Module) X509ValidateCertificate(inCert string, validateType ValidateType, validatePath string) (string, error) {
-	// locking the module and unlocking it after completion.
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	info, _, err := m.X509ValidateCertificateEx(inCert, validateType, validatePath, 0, 0)
+	return info, err
+}
 
-	// preparing variable and freeing memory when finished.
+// X509ValidateCertificateEx validates a certificate with explicit checkTime and flags,
+// optionally returning raw OCSP response bytes when FlagGetOCSPResponse is set.
+func (m *Module) X509ValidateCertificateEx(
+	inCert string,
+	validateType ValidateType,
+	validatePath string,
+	checkTime int64,
+	flags Flag,
+) (string, []byte, error) {
+	globalMu.Lock()
+	defer globalMu.Unlock()
+
 	cInCert := C.CString(inCert)
 	defer C.free(unsafe.Pointer(cInCert))
 
 	cValidPath := C.CString(validatePath)
 	defer C.free(unsafe.Pointer(cValidPath))
 
-	var cOutInfo [8192]byte
-	cOutInfoLen := len(cOutInfo)
+	infoCap := 16384
+	respCap := 16384
 
-	var cGetResp [8192]byte
-	cGetRespLen := len(cGetResp)
+	for attempt := 0; attempt < maxRetryCount; attempt++ {
+		if infoCap > maxCGOAllocSize {
+			infoCap = maxCGOAllocSize
+		}
+		if respCap > maxCGOAllocSize {
+			respCap = maxCGOAllocSize
+		}
 
-	// validating certificate.
-	rc := int(C.x509_validate_certificate(cInCert, C.int(len(inCert)), C.int(int(validateType)), cValidPath, 0,
-		(*C.char)(unsafe.Pointer(&cOutInfo)), (*C.int)(unsafe.Pointer(&cOutInfoLen)), 0, (*C.char)(unsafe.Pointer(&cGetResp)), (*C.int)(unsafe.Pointer(&cGetRespLen))))
+		outInfo := make([]byte, infoCap)
+		outInfoLen := C.int(infoCap)
 
-	// return result and checking for errors.
-	return string(cOutInfo[:]), m.wrapError(rc)
+		outResp := make([]byte, respCap)
+		outRespLen := C.int(respCap)
+
+		rc := C.kc_x509_validate_cert(
+			cInCert,
+			C.int(len(inCert)),
+			C.int(validateType),
+			cValidPath,
+			C.longlong(checkTime),
+			(*C.char)(unsafe.Pointer(&outInfo[0])),
+			&outInfoLen,
+			C.int(flags),
+			(*C.char)(unsafe.Pointer(&outResp[0])),
+			&outRespLen,
+		)
+
+		if ErrorCode(rc) == ErrorCodeBufferTooSmall {
+			grew := false
+			if next := int(outInfoLen); next > infoCap {
+				infoCap = next + 1024
+				grew = true
+			}
+			if next := int(outRespLen); next > respCap {
+				respCap = next + 1024
+				grew = true
+			}
+			if !grew {
+				infoCap *= 2
+				respCap *= 2
+			}
+			if infoCap > maxCGOAllocSize && respCap > maxCGOAllocSize {
+				return "", nil, m.wrapErrorLocked(rc)
+			}
+			continue
+		}
+
+		infoLen := clampLen(int(outInfoLen), len(outInfo))
+		infoText := normalizeLineEndings(cTextFromBytes(outInfo[:infoLen]))
+
+		var ocspResp []byte
+		if flags&FlagGetOCSPResponse != 0 {
+			respLen := clampLen(int(outRespLen), len(outResp))
+			if respLen > 0 {
+				ocspResp = bytes.Clone(outResp[:respLen])
+			}
+		}
+
+		if err := m.wrapErrorLocked(rc); err != nil {
+			return infoText, ocspResp, err
+		}
+		return infoText, ocspResp, nil
+	}
+
+	return "", nil, m.wrapErrorLocked(C.ulong(ErrorCodeBufferTooSmall))
+}
+
+func normalizeLineEndings(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
 }
