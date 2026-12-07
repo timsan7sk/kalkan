@@ -21,10 +21,12 @@ var (
 	ErrTokenInvalidId        = ErrTokenInvalidID // Deprecated: use ErrTokenInvalidID.
 	ErrTokenInvalidClaims    = errors.New("token has invalid claims")
 
-	ErrNilModule      = errors.New("kalkan module is nil")
-	ErrEmptyHeader    = errors.New("token header is empty")
-	ErrEmptyClaims    = errors.New("token claims are empty")
-	ErrEmptySignature = errors.New("token signature is empty")
-	ErrInvalidMCheck  = errors.New("invalid mcheck value")
-	ErrInvalidBIN     = errors.New("invalid organization BIN")
+	ErrNilModule              = errors.New("kalkan module is nil")
+	ErrEmptyHeader            = errors.New("token header is empty")
+	ErrHeaderParamMissing     = errors.New("header parameter is missing")
+	ErrHeaderParamInvalidType = errors.New("header parameter has invalid type")
+	ErrEmptyClaims            = errors.New("token claims are empty")
+	ErrEmptySignature         = errors.New("token signature is empty")
+	ErrInvalidMCheck          = errors.New("invalid mcheck value")
+	ErrInvalidBIN             = errors.New("invalid organization BIN")
 )
