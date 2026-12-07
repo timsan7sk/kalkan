@@ -1,7 +1,7 @@
 package jwt
 
-// The method by which an organization has obtained confirmation of access
-// to personal data from a personal data subject.
+// MCheck identifies how an organization obtained confirmation of access
+// to personal data from a subject.
 type MCheck string
 
 const (
@@ -11,3 +11,13 @@ const (
 	OTP MCheck = "OTP" // One-time password.
 	PC  MCheck = "PC"  // Paper information carrier.
 )
+
+// IsValid reports whether m is a recognized MCheck value.
+func (m MCheck) IsValid() bool {
+	switch m {
+	case BIO, DS, DID, OTP, PC:
+		return true
+	default:
+		return false
+	}
+}
