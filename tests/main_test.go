@@ -1,8 +1,14 @@
 package tests
 
 import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io/fs"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,40 +16,87 @@ import (
 )
 
 const (
-	defaultLibName = "libkalkancryptwr-64.so.2"
+	defaultLibName    = "libkalkancryptwr-64.so.2"
+	defaultConfigPath = "testdata/config.local.json"
+	defaultP12Path    = "testdata/nca_is.p12"
+	defaultPassPath   = "testdata/pwd_is.txt"
 )
 
+// embeddedTestData встраивает каталог testdata целиком.
+// Поскольку testdata/config.example.json хранится в Git, сборка проходит
+// успешно даже при отсутствии игнорируемых *.txt / *.p12 / *.crt файлов.
+//
+//go:embed testdata
+var embeddedTestData embed.FS
+
+type testConfig struct {
+	LibName      string `json:"lib_name"`
+	P12Path      string `json:"p12_path"`
+	PasswordFile string `json:"password_file"`
+	CertFile     string `json:"cert_file"`
+	UseProd      bool   `json:"use_prod"`
+	Network      bool   `json:"network"`
+	Stress       bool   `json:"stress"`
+	HWToken      bool   `json:"hw_token"`
+}
+
 var (
+	flagConfig   = flag.String("config", defaultConfigPath, "path to local JSON test config")
+	flagLib      = flag.String("lib", "", "path or soname of libkalkancryptwr")
+	flagP12      = flag.String("p12", "", "path to PKCS#12 keystore file")
+	flagPassFile = flag.String("pass-file", "", "path to file containing PKCS#12 password")
+	flagCertFile = flag.String("cert", "", "path to test X.509 certificate file")
+	flagProd     = flag.Bool("prod", false, "use production OCSP/TSP endpoints")
+	flagNetwork  = flag.Bool("network", false, "enable live OCSP/TSA network tests")
+	flagStress   = flag.Bool("stress", false, "enable memory leak stress test")
+	flagHWToken  = flag.Bool("hw-token", false, "enable hardware token tests")
+
+	cfg           testConfig
 	mod           *kalkan.Module
 	testCertB64   string
-	testCertFile  string
 	integrationOK bool
 	skipReason    string
 )
 
 func TestMain(m *testing.M) {
-	code := runTests(m)
-	os.Exit(code)
+	flag.Parse()
+	os.Exit(runTests(m))
 }
 
 func runTests(m *testing.M) int {
-	libName := envOrDefault("KALKAN_LIB", defaultLibName)
-	p12Path := os.Getenv("KALKAN_P12_PATH")
-	p12Pass := strings.TrimRight(os.Getenv("KALKAN_P12_PASSWORD"), "\r\n")
-	testCertFile = os.Getenv("KALKAN_CERT_FILE")
+	var err error
+	cfg, err = loadTestConfig()
+	if err != nil {
+		log.Printf("failed to load test config: %v", err)
+		return 1
+	}
 
-	if p12Path == "" || p12Pass == "" {
-		skipReason = "set KALKAN_P12_PATH and KALKAN_P12_PASSWORD to run KalkanCrypt integration tests"
-		return m.Run()
+	passBytes, err := readTestAsset(cfg.PasswordFile)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			skipReason = "place testdata/nca_is.p12 + testdata/pwd_is.txt (or pass -p12 and -pass-file) to run integration tests"
+			return m.Run()
+		}
+		log.Printf("failed to read password file %q: %v", cfg.PasswordFile, err)
+		return 1
+	}
+	password := strings.TrimRight(string(passBytes), "\r\n")
+
+	if _, err := os.Stat(cfg.P12Path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			skipReason = "keystore file not found: " + cfg.P12Path
+			return m.Run()
+		}
+		log.Printf("failed to stat keystore %q: %v", cfg.P12Path, err)
+		return 1
 	}
 
 	opts := kalkan.TestOpts
-	if os.Getenv("KALKAN_USE_PROD") == "1" {
+	if cfg.UseProd {
 		opts = kalkan.ProdOpts
 	}
 
-	var err error
-	mod, err = kalkan.Open(libName, opts...)
+	mod, err = kalkan.Open(cfg.LibName, opts...)
 	if err != nil {
 		skipReason = "failed to open KalkanCrypt library: " + err.Error()
 		return m.Run()
@@ -59,7 +112,7 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 
-	if err = mod.LoadKeyStore(p12Path, p12Pass, "", kalkan.StoreTypePKCS12); err != nil {
+	if err = mod.LoadKeyStore(cfg.P12Path, password, "", kalkan.StoreTypePKCS12); err != nil {
 		log.Printf("load keystore error: %v", err)
 		return 1
 	}
@@ -70,6 +123,73 @@ func runTests(m *testing.M) int {
 
 	integrationOK = true
 	return m.Run()
+}
+
+func loadTestConfig() (testConfig, error) {
+	c := testConfig{
+		LibName:      defaultLibName,
+		P12Path:      defaultP12Path,
+		PasswordFile: defaultPassPath,
+	}
+
+	if *flagConfig != "" {
+		raw, err := readTestAsset(*flagConfig)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) || *flagConfig != defaultConfigPath {
+				return c, err
+			}
+		} else if err := json.Unmarshal(raw, &c); err != nil {
+			return c, err
+		}
+	}
+
+	if c.LibName == "" {
+		c.LibName = defaultLibName
+	}
+	if c.P12Path == "" {
+		c.P12Path = defaultP12Path
+	}
+	if c.PasswordFile == "" {
+		c.PasswordFile = defaultPassPath
+	}
+	if *flagLib != "" {
+		c.LibName = *flagLib
+	}
+	if *flagP12 != "" {
+		c.P12Path = *flagP12
+	}
+	if *flagPassFile != "" {
+		c.PasswordFile = *flagPassFile
+	}
+	if *flagCertFile != "" {
+		c.CertFile = *flagCertFile
+	}
+	if *flagProd {
+		c.UseProd = true
+	}
+	if *flagNetwork {
+		c.Network = true
+	}
+	if *flagStress {
+		c.Stress = true
+	}
+	if *flagHWToken {
+		c.HWToken = true
+	}
+	return c, nil
+}
+
+// readTestAsset сначала читает встроенный ресурс из embed.FS, а если путь
+// внешний (например, передан флагом), читает с файловой системы.
+func readTestAsset(path string) ([]byte, error) {
+	if path == "" {
+		return nil, fs.ErrNotExist
+	}
+	clean := filepath.ToSlash(filepath.Clean(path))
+	if data, err := fs.ReadFile(embeddedTestData, clean); err == nil {
+		return data, nil
+	}
+	return os.ReadFile(path)
 }
 
 func requireIntegration(t *testing.T) {
@@ -84,11 +204,4 @@ func requireIntegrationBench(b *testing.B) {
 	if !integrationOK || mod == nil {
 		b.Skip(skipReason)
 	}
-}
-
-func envOrDefault(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
