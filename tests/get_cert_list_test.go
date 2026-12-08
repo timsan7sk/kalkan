@@ -3,6 +3,8 @@ package tests
 import (
 	"strings"
 	"testing"
+
+	"pki.gov.kz/go/kalkan"
 )
 
 func TestGetCertList(t *testing.T) {
@@ -10,6 +12,10 @@ func TestGetCertList(t *testing.T) {
 
 	list, count, err := mod.GetCertList()
 	if err != nil {
+		code, ok := kalkan.GetErrorCode(err)
+		if ok && (code == kalkan.ErrorCodeNoTokenFound || code == kalkan.ErrorCodeReaderNotFound) {
+			t.Skipf("KC_GetCertificatesList requires a hardware token: %v", err)
+		}
 		t.Fatalf("GetCertList failed: %v", err)
 	}
 	if count < 0 {
