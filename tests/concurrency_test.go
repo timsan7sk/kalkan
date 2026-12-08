@@ -65,7 +65,10 @@ func TestConcurrentOperationsRaceSafety(t *testing.T) {
 					return
 				}
 
-				_, _ = mod.GetLastErrorString()
+				if code, msg := mod.GetLastErrorString(); code != kalkan.ErrorCodeOK {
+					errCh <- fmt.Errorf("worker %d unexpected GetLastErrorString: code=%v msg=%q", workerID, code, msg)
+					return
+				}
 			}
 		}(w)
 	}
