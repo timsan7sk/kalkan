@@ -6,6 +6,7 @@ package kalkan
 */
 import "C"
 import (
+	"fmt"
 	"net/url"
 	"unsafe"
 )
@@ -19,8 +20,12 @@ func (m *Module) TSASetURL(tsaURL string) error {
 }
 
 func (m *Module) tsaSetURLLocked(tsaURL string) error {
-	if _, err := url.ParseRequestURI(tsaURL); err != nil {
+	u, err := url.Parse(tsaURL)
+	if err != nil {
 		return err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("invalid TSA URL %q: must have http/https scheme and non-empty host", tsaURL)
 	}
 
 	cURL := C.CString(tsaURL)
