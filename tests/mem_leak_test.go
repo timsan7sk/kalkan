@@ -34,12 +34,12 @@ func TestMemLeak(t *testing.T) {
 		}
 		if i == warmup {
 			runtime.GC()
-			rssAfterWarmup = readVmRSSBytes()
+			rssAfterWarmup = readVmRSSBytes(t)
 		}
 	}
 
 	runtime.GC()
-	rssFinal := readVmRSSBytes()
+	rssFinal := readVmRSSBytes(t)
 	t.Log(memStatString(iterations, rssFinal))
 
 	if rssAfterWarmup > 0 && rssFinal > rssAfterWarmup {
@@ -65,7 +65,9 @@ func memStatString(iter int, rss uint64) string {
 	)
 }
 
-func readVmRSSBytes() uint64 {
+func readVmRSSBytes(t *testing.T) uint64 {
+	t.Helper()
+
 	f, err := os.Open("/proc/self/status")
 	if err != nil {
 		return 0
@@ -84,6 +86,9 @@ func readVmRSSBytes() uint64 {
 				}
 			}
 		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Logf("read /proc/self/status scanner error: %v", err)
 	}
 	return 0
 }
