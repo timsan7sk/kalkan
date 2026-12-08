@@ -1,6 +1,9 @@
 package tests
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestGetCertList(t *testing.T) {
 	requireIntegration(t)
@@ -12,7 +15,10 @@ func TestGetCertList(t *testing.T) {
 	if count < 0 {
 		t.Fatalf("unexpected negative cert count: %d", count)
 	}
-	if count > 0 && list == "" {
+	if count > 0 && strings.TrimSpace(list) == "" {
 		t.Fatalf("expected non-empty certificate list for count=%d", count)
+	}
+	if count == 0 && strings.TrimSpace(list) != "" {
+		t.Fatalf("expected empty list for count=0, got %q", list)
 	}
 }
