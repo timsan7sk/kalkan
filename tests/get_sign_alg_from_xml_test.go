@@ -13,7 +13,12 @@ func TestGetSignAlgorithmFromXML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(alg) == "" {
-		t.Fatal("expected non-empty signature algorithm URI")
+	alg = strings.TrimSpace(alg)
+	if alg == "" || (!strings.HasPrefix(alg, "http://") && !strings.HasPrefix(alg, "urn:")) {
+		t.Fatalf("unexpected signature algorithm URI: %q", alg)
+	}
+
+	if _, err := mod.GetSignAlgorithmFromXML("<unsigned><node/></unsigned>"); err == nil {
+		t.Fatal("expected error when extracting algorithm from unsigned XML")
 	}
 }
