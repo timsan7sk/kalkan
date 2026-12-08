@@ -16,7 +16,7 @@ func (m *Module) Init() error {
 	defer globalMu.Unlock()
 
 	if m.h == nil {
-		return kalkanError{
+		return &kalkanError{
 			errorCode:   ErrorCodeLibraryNotInit,
 			errorString: "library handle is closed or nil",
 		}

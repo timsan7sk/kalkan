@@ -11,7 +11,10 @@ type kalkanError struct {
 	errorString string
 }
 
-func (e kalkanError) Error() string {
+func (e *kalkanError) Error() string {
+	if e == nil {
+		return ""
+	}
 	if e.errorString == "" {
 		return fmt.Sprintf("[%s] %s", e.errorCode.Hex(), e.errorCode.String())
 	}
@@ -20,20 +23,14 @@ func (e kalkanError) Error() string {
 
 // GetErrorCode extracts the KalkanCrypt ErrorCode from an error chain.
 func GetErrorCode(err error) (ErrorCode, bool) {
-	var kalkanErr kalkanError
-	if errors.As(err, &kalkanErr) {
+	var kalkanErr *kalkanError
+	if errors.As(err, &kalkanErr) && kalkanErr != nil {
 		return kalkanErr.errorCode, true
 	}
-
-	var kalkanErrPtr *kalkanError
-	if errors.As(err, &kalkanErrPtr) {
-		return kalkanErrPtr.errorCode, true
-	}
-
 	return 0, false
 }
 
-// wrapErrorLocked builds a kalkanError while globalMu is already held.
+// wrapErrorLocked builds a *kalkanError while globalMu is already held.
 func (m *Module) wrapErrorLocked(returnCode C.ulong) error {
 	if returnCode == 0 {
 		return nil
@@ -44,7 +41,7 @@ func (m *Module) wrapErrorLocked(returnCode C.ulong) error {
 	if ec == ErrorCodeOK {
 		ec = rc
 	}
-	return kalkanError{
+	return &kalkanError{
 		errorCode:   ec,
 		errorString: es,
 	}
