@@ -120,16 +120,14 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 
+	loadedCA := 0
 	for _, entry := range cfg.CACerts {
 		if entry.Path == "" {
 			continue
 		}
 		if _, statErr := os.Stat(entry.Path); statErr != nil {
-			if errors.Is(statErr, os.ErrNotExist) {
-				continue
-			}
-			log.Printf("stat CA cert %q error: %v", entry.Path, statErr)
-			return 1
+			log.Printf("skip CA cert %q: %v", entry.Path, statErr)
+			continue
 		}
 		certType := kalkan.CertTypeCA
 		if strings.EqualFold(entry.Type, "intermediate") {
@@ -139,6 +137,10 @@ func runTests(m *testing.M) int {
 			log.Printf("load CA cert %q error: %v", entry.Path, err)
 			return 1
 		}
+		loadedCA++
+	}
+	if loadedCA == 0 {
+		log.Printf("warning: no CA/intermediate certificates loaded; chain validation during signing may fail with 0x8f00042")
 	}
 
 	if err = mod.LoadKeyStore(cfg.P12Path, password, "", kalkan.StoreTypePKCS12); err != nil {
