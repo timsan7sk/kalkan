@@ -12,13 +12,26 @@ func TestGetToken(t *testing.T) {
 		t.Skip("pass -hw-token flag or set hw_token:true in config to run hardware token test")
 	}
 
-	tokens, err := mod.GetToken(kalkan.StoreTypeKazToken)
-	if err != nil {
-		code, ok := kalkan.GetErrorCode(err)
-		if ok && (code == kalkan.ErrorCodeNoTokenFound || code == kalkan.ErrorCodeReaderNotFound) {
-			t.Skipf("no hardware token connected: %v", err)
-		}
-		t.Fatalf("GetToken failed: %v", err)
+	stores := []struct {
+		name  string
+		store kalkan.StoreType
+	}{
+		{"KazToken", kalkan.StoreTypeKazToken},
+		{"eToken5110", kalkan.StoreTypeEToken5110},
+		{"KZIDCard", kalkan.StoreTypeKZIDCard},
 	}
-	t.Logf("connected tokens: %s", tokens)
+
+	for _, st := range stores {
+		t.Run(st.name, func(t *testing.T) {
+			tokens, err := mod.GetToken(st.store)
+			if err != nil {
+				code, ok := kalkan.GetErrorCode(err)
+				if ok && (code == kalkan.ErrorCodeNoTokenFound || code == kalkan.ErrorCodeReaderNotFound) {
+					t.Skipf("no %s token connected: %v", st.name, err)
+				}
+				t.Fatalf("GetToken(%s) failed: %v", st.name, err)
+			}
+			t.Logf("%s tokens: %s", st.name, tokens)
+		})
+	}
 }
