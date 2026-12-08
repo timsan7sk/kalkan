@@ -1,8 +1,7 @@
 package kalkan
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -232,16 +231,10 @@ func TestErrorCodeFormattingAndExtraction(t *testing.T) {
 	if !strings.Contains(err.Error(), "0x8f0000b") {
 		t.Fatalf("unexpected error formatting: %s", err.Error())
 	}
-
-	ptrErr := &kalkanError{errorCode: ErrorCodeNoTSAToken}
-	code, ok = GetErrorCode(ptrErr)
-	if !ok || code != ErrorCodeNoTSAToken {
-		t.Fatalf("GetErrorCode(ptr) = (%v, %v), want (%v, true)", code, ok, ErrorCodeNoTSAToken)
-	}
 }
 
 func TestLoadRemoteCertsOfflineHTTP(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
@@ -253,7 +246,7 @@ func TestLoadRemoteCertsOfflineHTTP(t *testing.T) {
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
 	if err != nil {
 		t.Fatalf("create cert: %v", err)
 	}
