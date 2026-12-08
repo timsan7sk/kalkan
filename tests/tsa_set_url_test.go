@@ -8,7 +8,11 @@ func TestTSASetURL(t *testing.T) {
 	if err := mod.TSASetURL(mod.Options().TSP); err != nil {
 		t.Fatalf("TSASetURL valid URL failed: %v", err)
 	}
-	if err := mod.TSASetURL("://invalid-url"); err == nil {
-		t.Fatal("expected error for malformed TSA URL")
+
+	invalid := []string{"", "tsp.pki.gov.kz", "://invalid-url"}
+	for _, raw := range invalid {
+		if err := mod.TSASetURL(raw); err == nil {
+			t.Fatalf("expected error for invalid TSA URL %q", raw)
+		}
 	}
 }
