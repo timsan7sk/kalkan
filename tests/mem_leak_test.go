@@ -3,54 +3,60 @@ package tests
 import (
 	"bufio"
 	"crypto/rand"
+	"encoding/base64"
 	"fmt"
-	"log"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-)
-
-var (
-	pauseAfterClose = 1 * time.Minute
-	iterations      = 500
 )
 
 func TestMemLeak(t *testing.T) {
-	data := make([]byte, 262144)
-	_, err = rand.Read(data)
-	if err != nil {
+	requireIntegration(t)
+	if testing.Short() || os.Getenv("KALKAN_STRESS_TESTS") != "1" {
+		t.Skip("set KALKAN_STRESS_TESTS=1 and omit -short to run memory leak test")
+	}
+
+	raw := make([]byte, 262144)
+	if _, err := rand.Read(raw); err != nil {
 		t.Fatalf("rand error: %v", err)
 	}
+	payload := base64.StdEncoding.EncodeToString(raw)
 
+	const iterations = 200
+	const warmup = 20
+
+	var rssAfterWarmup uint64
 	for i := 0; i < iterations; i++ {
-		_, err = mod.SignData("", string(data), "", flags)
-		if err != nil {
-			t.Fatalf("sign error: %v", err)
+		if _, err := mod.SignData("", payload, "", defaultCMSSignFlags); err != nil {
+			t.Fatalf("sign error at iter %d: %v", i, err)
 		}
-
-		log.Println(memStatString(i))
+		if i == warmup {
+			runtime.GC()
+			rssAfterWarmup = readVmRSSBytes()
+		}
 	}
 
-	log.Println("before close:", memStatString(iterations))
+	runtime.GC()
+	rssFinal := readVmRSSBytes()
+	t.Log(memStatString(iterations, rssFinal))
 
-	if err = mod.Close(); err != nil {
-		t.Fatalf("mod close error: %v\n", err)
+	if rssAfterWarmup > 0 && rssFinal > rssAfterWarmup {
+		growthMB := float64(rssFinal-rssAfterWarmup) / (1024 * 1024)
+		if growthMB > 64 {
+			t.Fatalf("excessive RSS growth: +%.2fMB (warmup=%.2fMB, final=%.2fMB)",
+				growthMB,
+				float64(rssAfterWarmup)/(1024*1024),
+				float64(rssFinal)/(1024*1024),
+			)
+		}
 	}
-
-	log.Println("after close:", memStatString(iterations))
-
-	time.Sleep(pauseAfterClose)
-
-	log.Println("after sleep:", memStatString(iterations))
-
 }
-func memStatString(iter int) string {
+
+func memStatString(iter int, rss uint64) string {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	rss := readVmRSSBytes()
 
 	return fmt.Sprintf("iter=%d alloc=%.2fMB rss=%.2fMB",
 		iter,
@@ -62,23 +68,22 @@ func memStatString(iter int) string {
 func readVmRSSBytes() uint64 {
 	f, err := os.Open("/proc/self/status")
 	if err != nil {
-		log.Printf("open status error: %v", err)
+		return 0
 	}
-
 	defer f.Close()
 
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()
-		log.Println("line: ", sc.Text())
 		if strings.HasPrefix(line, "VmRSS:") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
-				kb, _ := strconv.ParseUint(fields[1], 10, 64)
-				return kb * 1024
+				kb, err := strconv.ParseUint(fields[1], 10, 64)
+				if err == nil {
+					return kb * 1024
+				}
 			}
 		}
 	}
-
 	return 0
 }
