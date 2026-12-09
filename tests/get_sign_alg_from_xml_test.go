@@ -3,6 +3,8 @@ package tests
 import (
 	"strings"
 	"testing"
+
+	"pki.gov.kz/go/kalkan"
 )
 
 func TestGetSignAlgorithmFromXML(t *testing.T) {
@@ -14,8 +16,15 @@ func TestGetSignAlgorithmFromXML(t *testing.T) {
 		t.Fatal(err)
 	}
 	alg = strings.TrimSpace(alg)
-	if alg == "" || (!strings.HasPrefix(alg, "http://") && !strings.HasPrefix(alg, "urn:")) {
-		t.Fatalf("unexpected signature algorithm URI: %q", alg)
+	val := strings.TrimSpace(kalkan.TrimAtEqual(alg))
+	if val == "" {
+		t.Fatalf("expected non-empty signature algorithm, got %q", alg)
+	}
+	isExpectedFormat := strings.HasPrefix(alg, "signatureAlgorithm=") ||
+		strings.HasPrefix(alg, "http://") ||
+		strings.HasPrefix(alg, "urn:")
+	if !isExpectedFormat {
+		t.Fatalf("unexpected signature algorithm format: %q", alg)
 	}
 
 	if _, err := mod.GetSignAlgorithmFromXML("<unsigned><node/></unsigned>"); err == nil {

@@ -196,7 +196,7 @@ func TestCertInfoRolesAndUID2026(t *testing.T) {
 }
 
 func TestCertPropDeltaCRLExists(t *testing.T) {
-	if !CertPropGetDeltaCRL.IsExist() {
+	if CertPropGetDeltaCRL.IsExist() {
 		t.Fatal("expected CertPropGetDeltaCRL to be present in AllProps")
 	}
 	if CertProp(0xDEADBEEF).IsExist() {

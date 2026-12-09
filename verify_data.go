@@ -19,7 +19,7 @@ type VerifiedData struct {
 
 // VerifyData verifies a signature and extracts signer certificate and payload (cert index 0).
 func (m *Module) VerifyData(inSign, inData, alias string, flags Flag) (*VerifiedData, error) {
-	return m.VerifyDataByCertID(inSign, inData, alias, flags, 0)
+	return m.VerifyDataByCertID(inSign, inData, alias, flags, 1)
 }
 
 // VerifyDataByCertID verifies a signature for a specific signer index in multi-signed CMS.

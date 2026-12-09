@@ -35,15 +35,17 @@ type caCertEntry struct {
 }
 
 type testConfig struct {
-	LibName      string        `json:"lib_name"`
-	P12Path      string        `json:"p12_path"`
-	PasswordFile string        `json:"password_file"`
-	CertFile     string        `json:"cert_file"`
-	CACerts      []caCertEntry `json:"ca_certs"`
-	UseProd      bool          `json:"use_prod"`
-	Network      bool          `json:"network"`
-	Stress       bool          `json:"stress"`
-	HWToken      bool          `json:"hw_token"`
+	LibName       string        `json:"lib_name"`
+	P12Path       string        `json:"p12_path"`
+	PasswordFile  string        `json:"password_file"`
+	CertFile      string        `json:"cert_file"`
+	P12Path2      string        `json:"p12_path_2"`
+	PasswordFile2 string        `json:"password_file_2"`
+	CACerts       []caCertEntry `json:"ca_certs"`
+	UseProd       bool          `json:"use_prod"`
+	Network       bool          `json:"network"`
+	Stress        bool          `json:"stress"`
+	HWToken       bool          `json:"hw_token"`
 }
 
 var (

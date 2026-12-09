@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 
@@ -77,19 +78,49 @@ func TestVerifyDataDetachedAndTampered(t *testing.T) {
 func TestVerifyDataByCertIDMultiSign(t *testing.T) {
 	requireIntegration(t)
 
-	firstCMS, err := mod.SignData("", "dGVzdA==", "", defaultCMSSignFlags)
+	if strings.TrimSpace(cfg.P12Path2) == "" || strings.TrimSpace(cfg.PasswordFile2) == "" {
+		t.Skip("skipping multi-sign test: p12_path_2 / password_file_2 not configured")
+	}
+
+	pwd2Bytes, err := os.ReadFile(cfg.PasswordFile2)
+	if err != nil {
+		t.Fatalf("read password_file_2 failed: %v", err)
+	}
+	pwd2 := strings.TrimSpace(string(pwd2Bytes))
+
+	const payloadB64 = "dGVzdA=="
+	firstCMS, err := mod.SignData("", payloadB64, "", defaultCMSSignFlags)
 	if err != nil {
 		t.Fatalf("first SignData failed: %v", err)
 	}
 
-	// Co-sign existing CMS container.
-	secondCMS, err := mod.SignData(firstCMS, "", "", defaultCMSSignFlags|kalkan.FlagExInBase64)
+	// Switch to second signer and always restore primary keystore afterwards.
+	if err := mod.LoadKeyStore(cfg.P12Path2, pwd2, "", kalkan.StoreTypePKCS12); err != nil {
+		t.Fatalf("LoadKeyStore(p12_path_2) failed: %v", err)
+	}
+	defer func() {
+		pwd1Bytes, rerr := os.ReadFile(cfg.PasswordFile)
+		if rerr != nil {
+			t.Errorf("restore primary keystore: read password_file failed: %v", rerr)
+			return
+		}
+		if lerr := mod.LoadKeyStore(cfg.P12Path, strings.TrimSpace(string(pwd1Bytes)), "", kalkan.StoreTypePKCS12); lerr != nil {
+			t.Errorf("restore primary keystore failed: %v", lerr)
+		}
+	}()
+
+	// Co-sign existing CMS container with second key.
+	secondCMS, err := mod.SignData("", payloadB64, firstCMS, defaultCMSSignFlags|kalkan.FlagExInBase64)
 	if err != nil {
 		t.Fatalf("co-sign SignData failed: %v", err)
 	}
+	if strings.TrimSpace(secondCMS) == "" {
+		t.Fatal("co-sign SignData returned empty CMS")
+	}
 
 	verifyFlags := kalkan.FlagSignCMS | kalkan.FlagInBase64
-	for _, certID := range []int{0, 1} {
+	certs := make([][]byte, 0, 2)
+	for _, certID := range []int{1, 2} {
 		res, err := mod.VerifyDataByCertID(secondCMS, "", "", verifyFlags, certID)
 		if err != nil {
 			t.Fatalf("VerifyDataByCertID(certID=%d) failed: %v", certID, err)
@@ -100,6 +131,11 @@ func TestVerifyDataByCertIDMultiSign(t *testing.T) {
 		if len(res.Cert) == 0 {
 			t.Fatalf("certID=%d expected non-empty cert", certID)
 		}
+		certs = append(certs, res.Cert)
+	}
+
+	if bytes.Equal(certs[0], certs[1]) {
+		t.Fatal("expected distinct certificates for certID=1 and certID=2")
 	}
 }
 
