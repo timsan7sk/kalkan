@@ -53,7 +53,7 @@ var (
 	flagLib      = flag.String("lib", "", "path or soname of libkalkancryptwr")
 	flagP12      = flag.String("p12", "", "path to PKCS#12 keystore file")
 	flagPassFile = flag.String("pass-file", "", "path to file containing PKCS#12 password")
-	flagCertFile = flag.String("cert", "", "path to test X.509 certificate file")
+	flagCertFile = flag.String("cert", "", "path to test X.509 certificate file (optional; auto-extracted from CMS/XML signature when empty)")
 	flagProd     = flag.Bool("prod", false, "use production OCSP/TSP endpoints")
 	flagNetwork  = flag.Bool("network", false, "enable live OCSP/TSA network tests")
 	flagStress   = flag.Bool("stress", false, "enable memory leak stress test")
@@ -152,8 +152,12 @@ func runTests(m *testing.M) int {
 
 	certPEM, err := mod.X509ExportCertificateFromStore("")
 	if err != nil {
-		log.Printf("export certificate from store failed: %v", err)
-		return 1
+		log.Printf("export certificate from store failed (%v); falling back to CMS/XML signature extraction", err)
+		certPEM, err = extractCertPEMFromSignature(mod)
+		if err != nil {
+			log.Printf("extract certificate from signature failed: %v", err)
+			return 1
+		}
 	}
 	testCertPEM = certPEM
 

@@ -3,6 +3,8 @@ package tests
 import (
 	"encoding/base64"
 	"encoding/pem"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -59,11 +61,27 @@ func TestX509LoadCertificateFromBufferAllEncodings(t *testing.T) {
 
 func TestX509LoadCertificateFromFile(t *testing.T) {
 	requireIntegration(t)
-	if cfg.CertFile == "" {
-		t.Skip("set cert_file in config or -cert flag to run file loading test")
+
+	certPath := strings.TrimSpace(cfg.CertFile)
+	if certPath != "" {
+		if _, err := os.Stat(certPath); err != nil {
+			t.Logf("cert_file %q not accessible (%v); extracting cert from CMS/XML signature", certPath, err)
+			certPath = ""
+		}
 	}
 
-	if err := mod.X509LoadCertificateFromFile(cfg.CertFile, kalkan.CertTypeUser); err != nil {
+	if certPath == "" {
+		certPEM, err := extractCertPEMFromSignature(mod)
+		if err != nil {
+			t.Fatalf("extract certificate from CMS/XML signature failed: %v", err)
+		}
+		certPath = filepath.Join(t.TempDir(), "extracted_signer.pem")
+		if err := os.WriteFile(certPath, []byte(certPEM), 0o600); err != nil {
+			t.Fatalf("write temporary cert file failed: %v", err)
+		}
+	}
+
+	if err := mod.X509LoadCertificateFromFile(certPath, kalkan.CertTypeUser); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -110,13 +128,6 @@ func TestX509CertificateGetInfo(t *testing.T) {
 	if strings.TrimSpace(notAfter) == "" {
 		t.Fatal("expected non-empty NotAfter property")
 	}
-
-	// Verify DeltaCRL property is accepted by prop.IsExist() validation.
-	// if _, err := mod.X509CertificateGetInfo(c, kalkan.CertPropGetDeltaCRL); err != nil {
-	// 	if strings.Contains(err.Error(), "invalid or unsupported property ID") {
-	// 		t.Fatalf("CertPropGetDeltaCRL was rejected by IsExist(): %v", err)
-	// 	}
-	// }
 
 	// Invalid property ID must fail before CGO call.
 	if _, err := mod.X509CertificateGetInfo(c, kalkan.CertProp(0xDEADBEEF)); err == nil {

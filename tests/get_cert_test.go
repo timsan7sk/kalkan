@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -21,6 +22,75 @@ func testGetCertFromXML(t *testing.T) string {
 		t.Fatal("expected non-empty certificate from XML")
 	}
 	return c
+}
+
+// extractCertPEMFromSignature signs a probe payload with the currently loaded
+// keystore and extracts the signer certificate in canonical PEM format from
+// CMS (primary) or XML (fallback). This avoids relying on system openssl to
+// export Kazakh GOST/ST RK certificates from PKCS#12.
+func extractCertPEMFromSignature(m *kalkan.Module) (string, error) {
+	var cmsErr error
+	cms, err := m.SignData("", "dGVzdA==", "", defaultCMSSignFlags)
+	if err != nil {
+		cmsErr = fmt.Errorf("SignData: %w", err)
+	} else {
+		rawCert, cerr := m.GetCertFromCMS(cms, 1, kalkan.FlagInBase64)
+		if cerr != nil {
+			cmsErr = fmt.Errorf("GetCertFromCMS: %w", cerr)
+		} else if pemCert, perr := normalizeCertToPEM(rawCert); perr == nil {
+			return pemCert, nil
+		} else {
+			cmsErr = fmt.Errorf("normalize CMS cert: %w", perr)
+		}
+	}
+
+	signedXML, err := m.SignXML("<test>data</test>", "", 0, "", "", "")
+	if err != nil {
+		return "", fmt.Errorf("extract cert from signature failed: CMS (%v); XML SignXML (%w)", cmsErr, err)
+	}
+	rawCert, err := m.GetCertFromXML(signedXML, 1)
+	if err != nil {
+		return "", fmt.Errorf("extract cert from signature failed: CMS (%v); XML GetCertFromXML (%w)", cmsErr, err)
+	}
+	pemCert, err := normalizeCertToPEM(rawCert)
+	if err != nil {
+		return "", fmt.Errorf("extract cert from signature failed: CMS (%v); normalize XML cert (%w)", cmsErr, err)
+	}
+	return pemCert, nil
+}
+
+func decodeCertDER(raw string) ([]byte, error) {
+	if blk, _ := pem.Decode([]byte(raw)); blk != nil && len(blk.Bytes) > 0 {
+		return blk.Bytes, nil
+	}
+	clean := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, raw)
+	if clean == "" {
+		return nil, fmt.Errorf("empty certificate data")
+	}
+	der, err := base64.StdEncoding.DecodeString(clean)
+	if err != nil {
+		return nil, fmt.Errorf("cannot decode cert as PEM or Base64: %w", err)
+	}
+	if len(der) == 0 {
+		return nil, fmt.Errorf("decoded empty DER certificate")
+	}
+	return der, nil
+}
+
+func normalizeCertToPEM(raw string) (string, error) {
+	der, err := decodeCertDER(raw)
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{
+		Type:  "CERTIFICATE",
+		Bytes: der,
+	})), nil
 }
 
 func TestGetCertFromXML(t *testing.T) {
@@ -64,29 +134,15 @@ func TestGetCertFromCMS(t *testing.T) {
 
 func assertSameCertDER(t *testing.T, gotCert, wantPEM string) {
 	t.Helper()
-	wantBlock, _ := pem.Decode([]byte(wantPEM))
-	if wantBlock == nil {
-		t.Fatal("wantPEM is not valid PEM")
+	wantDER, err := decodeCertDER(wantPEM)
+	if err != nil {
+		t.Fatalf("wantPEM is not valid certificate: %v", err)
 	}
-
-	var gotDER []byte
-	if blk, _ := pem.Decode([]byte(gotCert)); blk != nil {
-		gotDER = blk.Bytes
-	} else {
-		clean := strings.Map(func(r rune) rune {
-			if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
-				return -1
-			}
-			return r
-		}, gotCert)
-		decoded, err := base64.StdEncoding.DecodeString(clean)
-		if err != nil {
-			t.Fatalf("cannot decode extracted cert as PEM or Base64: %v", err)
-		}
-		gotDER = decoded
+	gotDER, err := decodeCertDER(gotCert)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	if !bytes.Equal(gotDER, wantBlock.Bytes) {
+	if !bytes.Equal(gotDER, wantDER) {
 		t.Fatal("extracted certificate DER does not match keystore certificate")
 	}
 }
