@@ -83,5 +83,5 @@ var AllProps = CertProps{
 	CertPropPoliciesID,
 	CertPropOCSP,
 	CertPropGetCRL,
-	// CertPropGetDeltaCRL,
+	CertPropGetDeltaCRL,
 }
