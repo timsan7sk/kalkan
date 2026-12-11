@@ -110,7 +110,7 @@ func TestVerifyDataByCertIDMultiSign(t *testing.T) {
 	}()
 
 	// Co-sign existing CMS container with second key.
-	secondCMS, err := mod.SignData("", payloadB64, firstCMS, defaultCMSSignFlags|kalkan.FlagExInBase64)
+	secondCMS, err := mod.SignData(firstCMS, payloadB64, "", defaultCMSSignFlags|kalkan.FlagExInBase64)
 	if err != nil {
 		t.Fatalf("co-sign SignData failed: %v", err)
 	}
