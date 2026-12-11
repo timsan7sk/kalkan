@@ -3,7 +3,7 @@
 
 #### Functionality ####
 
-Go CGO bindings for the `KalkanCrypt` cryptographic library (PKI / NCA RK), covering CMS/raw signing and verification, XMLDSig/WS-Security signing and verification, GOST/SHA-256 hashing, X.509 certificate inspection and chain/OCSP/CRL validation, TSA timestamping, and proxy configuration.
+Go CGO bindings for the `KalkanCrypt` cryptographic library (PKI / NCA RK), covering CMS/raw signing and verification, XMLDSig/WS-Security signing and verification, GOST/SHA-256 hashing, X.509 certificate inspection and chain/OCSP/CRL validation, TSA timestamping, JWT signing/verification, and proxy configuration.
 
 #### Example ####
 
@@ -32,24 +32,72 @@ func main() {
 
 #### Testing ####
 
-Copy `tests/testdata/config.example.json` to your local test configuration file `tests/testdata/config.local.json` and set paths to your PKCS#12 keystore, password file, certificate, and CA chain. To enable the dual-signer CMS test (`TestVerifyDataByCertIDMultiSign`), also set `p12_path_2` and `password_file_2` (otherwise it is skipped automatically).
+The repository has two layers of tests:
+- **Unit tests (`.` and `./jwt`)** — offline tests with no dependency on `libkalkancryptwr`, PKCS#12 keystores, or network access.
+- **Integration tests (`./tests`)** — end-to-end tests against `libkalkancryptwr` (CMS, XMLDSig, WSSE, X.509, JWT, concurrency, memory-leak stress, and optional live OCSP/TSA and hardware-token checks).
 
-Run offline integration tests:
+##### Configuration for Integration Tests #####
+
+Copy `tests/testdata/config.example.json` to `tests/testdata/config.local.json` (gitignored) and fill in the required parameters. CLI flags override values from the JSON file.
+
+| JSON Parameter | Type | Default | CLI Override | Description |
+|:---------------|:-----|:--------|:-------------|:------------|
+| `lib_name` | `string` | `libkalkancryptwr-64.so.2` | `-lib` | Path or soname of the `KalkanCrypt` shared library. |
+| `p12_path` | `string` | `testdata/nca_is.p12` | `-p12` | Path to the primary PKCS#12 keystore file. |
+| `password_file` | `string` | `testdata/pwd_is.txt` | `-pass-file` | Path to the file containing the primary PKCS#12 password. |
+| `cert_file` | `string` | `""` | `-cert` | Optional path to a test X.509 certificate file. When empty or absent, tests automatically extract the signer PEM certificate from a CMS/XML signature. |
+| `p12_path_2` | `string` | `""` | — | Optional path to a second PKCS#12 keystore for dual-signer CMS co-signing (`TestVerifyDataByCertIDMultiSign`). Skipped when unset. |
+| `password_file_2` | `string` | `""` | — | Optional path to the password file for `p12_path_2`. Both `p12_path_2` and `password_file_2` are required to run the multi-sign test. |
+| `ca_certs` | `[]object` | `[]` | — | List of CA and intermediate certificates loaded before tests. Each entry has `{"path": "<file>", "type": "ca" \| "intermediate"}`. Missing files are logged and skipped. |
+| `use_prod` | `bool` | `false` | `-prod` | Use production NCA RK OCSP/TSP endpoints (`ProdOpts`) instead of test endpoints (`TestOpts`). |
+| `network` | `bool` | `false` | `-network` | Enable live OCSP and TSA network tests (`TestValidateCert`, `TestGetTimeFromSign`). |
+| `stress` | `bool` | `false` | `-stress` | Enable CMS/XML memory-leak stress tests (`TestMemLeak`). |
+| `hw_token` | `bool` | `false` | `-hw-token` | Enable hardware token storage probing tests (`TestGetToken`). |
+
+To load a config from a custom path, pass `-config <path>` to `go test ./tests`.
+
+##### Running Tests #####
+
+Run unit tests only (no `libkalkancryptwr` or `.p12` required):
 
 ```sh
-go test -v -race -count=1 ./tests
+go test -v -race -count=1 . ./jwt
 ```
 
-Run with live OCSP/TSA network checks (add `-prod` for production endpoints, `-stress` for memory-leak tests, `-hw-token` for hardware token tests):
+Run all unit and offline integration tests across the module:
 
 ```sh
+go test -v -race -count=1 ./...
+```
+
+Run integration tests with custom flags (custom flags are defined in `./tests`, so pass them only when targeting `./tests`):
+
+```sh
+# Offline integration suite
+go test -v -race -count=1 ./tests
+
+# Include live OCSP and TSA network checks
 go test -v -race -count=1 ./tests -network
+
+# Full integration suite (live OCSP/TSA + memory-leak stress test)
+go test -v -race -count=1 ./tests -network -stress
+
+# Run against production OCSP/TSP endpoints or with a connected hardware token
+go test -v -race -count=1 ./tests -network -prod
+go test -v -race -count=1 ./tests -hw-token
+```
+
+Run benchmarks:
+
+```sh
+go test -run='^$' -bench=. -benchmem ./tests
 ```
 
 On FreeBSD, disable ASLR when running Go's race detector:
 
 ```sh
-proccontrol -m aslr -s disable go test -v -race -count=1 ./tests -network
+proccontrol -m aslr -s disable go test -v -race -count=1 . ./jwt
+proccontrol -m aslr -s disable go test -v -race -count=1 ./tests -network -stress
 ```
 
 #### Supported Functions ####
