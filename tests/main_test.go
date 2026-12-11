@@ -15,12 +15,7 @@ import (
 	"pki.gov.kz/go/kalkan"
 )
 
-const (
-	defaultLibName    = "libkalkancryptwr-64.so.2"
-	defaultConfigPath = "testdata/config.local.json"
-	defaultP12Path    = "testdata/nca_is.p12"
-	defaultPassPath   = "testdata/pwd_is.txt"
-)
+const localConfigPath = "testdata/config.local.json"
 
 // embeddedTestData встраивает каталог testdata целиком.
 // testdata/config.example.json хранится в Git, поэтому сборка всегда проходит
@@ -49,7 +44,7 @@ type testConfig struct {
 }
 
 var (
-	flagConfig   = flag.String("config", defaultConfigPath, "path to local JSON test config")
+	flagConfig   = flag.String("config", localConfigPath, "path to local JSON test config")
 	flagLib      = flag.String("lib", "", "path or soname of libkalkancryptwr")
 	flagP12      = flag.String("p12", "", "path to PKCS#12 keystore file")
 	flagPassFile = flag.String("pass-file", "", "path to file containing PKCS#12 password")
@@ -79,12 +74,32 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 
-	explicitKeys := *flagP12 != "" || *flagPassFile != ""
+	explicitFlags := *flagLib != "" || *flagP12 != "" || *flagPassFile != ""
+
+	missing := make([]string, 0, 3)
+	if strings.TrimSpace(cfg.LibName) == "" {
+		missing = append(missing, "lib_name (-lib)")
+	}
+	if strings.TrimSpace(cfg.P12Path) == "" {
+		missing = append(missing, "p12_path (-p12)")
+	}
+	if strings.TrimSpace(cfg.PasswordFile) == "" {
+		missing = append(missing, "password_file (-pass-file)")
+	}
+	if len(missing) > 0 {
+		msg := "missing required integration test settings: " + strings.Join(missing, ", ")
+		if explicitFlags {
+			log.Print(msg)
+			return 1
+		}
+		skipReason = msg + "; configure " + localConfigPath + " or pass CLI flags to run integration tests"
+		return m.Run()
+	}
 
 	passBytes, err := readTestAsset(cfg.PasswordFile)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) && !explicitKeys {
-			skipReason = "place testdata/nca_is.p12 + testdata/pwd_is.txt (or pass -p12 and -pass-file) to run integration tests"
+		if errors.Is(err, fs.ErrNotExist) && !explicitFlags {
+			skipReason = "password file not found: " + cfg.PasswordFile
 			return m.Run()
 		}
 		log.Printf("failed to read password file %q: %v", cfg.PasswordFile, err)
@@ -93,7 +108,7 @@ func runTests(m *testing.M) int {
 	password := strings.TrimRight(string(passBytes), "\r\n")
 
 	if _, err := os.Stat(cfg.P12Path); err != nil {
-		if errors.Is(err, os.ErrNotExist) && !explicitKeys {
+		if errors.Is(err, os.ErrNotExist) && !explicitFlags {
 			skipReason = "keystore file not found: " + cfg.P12Path
 			return m.Run()
 		}
@@ -166,16 +181,12 @@ func runTests(m *testing.M) int {
 }
 
 func loadTestConfig() (testConfig, error) {
-	c := testConfig{
-		LibName:      defaultLibName,
-		P12Path:      defaultP12Path,
-		PasswordFile: defaultPassPath,
-	}
+	var c testConfig
 
 	if *flagConfig != "" {
 		raw, err := readTestAsset(*flagConfig)
 		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) || *flagConfig != defaultConfigPath {
+			if !errors.Is(err, fs.ErrNotExist) || *flagConfig != localConfigPath {
 				return c, err
 			}
 		} else if err := json.Unmarshal(raw, &c); err != nil {
@@ -183,15 +194,6 @@ func loadTestConfig() (testConfig, error) {
 		}
 	}
 
-	if c.LibName == "" {
-		c.LibName = defaultLibName
-	}
-	if c.P12Path == "" {
-		c.P12Path = defaultP12Path
-	}
-	if c.PasswordFile == "" {
-		c.PasswordFile = defaultPassPath
-	}
 	if *flagLib != "" {
 		c.LibName = *flagLib
 	}

@@ -38,21 +38,21 @@ The repository has two layers of tests:
 
 ##### Configuration for Integration Tests #####
 
-Copy `tests/testdata/config.example.json` to `tests/testdata/config.local.json` (gitignored) and fill in the required parameters. CLI flags override values from the JSON file.
+Copy `tests/testdata/config.example.json` to `tests/testdata/config.local.json` (gitignored) and fill in the required parameters. CLI flags override values from the JSON file. When required settings (`lib_name`, `p12_path`, `password_file`) are not provided, integration tests are skipped automatically.
 
-| JSON Parameter | Type | Default | CLI Override | Description |
-|:---------------|:-----|:--------|:-------------|:------------|
-| `lib_name` | `string` | `libkalkancryptwr-64.so.2` | `-lib` | Path or soname of the `KalkanCrypt` shared library. |
-| `p12_path` | `string` | `testdata/nca_is.p12` | `-p12` | Path to the primary PKCS#12 keystore file. |
-| `password_file` | `string` | `testdata/pwd_is.txt` | `-pass-file` | Path to the file containing the primary PKCS#12 password. |
-| `cert_file` | `string` | `""` | `-cert` | Optional path to a test X.509 certificate file. When empty or absent, tests automatically extract the signer PEM certificate from a CMS/XML signature. |
-| `p12_path_2` | `string` | `""` | — | Optional path to a second PKCS#12 keystore for dual-signer CMS co-signing (`TestVerifyDataByCertIDMultiSign`). Skipped when unset. |
-| `password_file_2` | `string` | `""` | — | Optional path to the password file for `p12_path_2`. Both `p12_path_2` and `password_file_2` are required to run the multi-sign test. |
-| `ca_certs` | `[]object` | `[]` | — | List of CA and intermediate certificates loaded before tests. Each entry has `{"path": "<file>", "type": "ca" \| "intermediate"}`. Missing files are logged and skipped. |
-| `use_prod` | `bool` | `false` | `-prod` | Use production NCA RK OCSP/TSP endpoints (`ProdOpts`) instead of test endpoints (`TestOpts`). |
-| `network` | `bool` | `false` | `-network` | Enable live OCSP and TSA network tests (`TestValidateCert`, `TestGetTimeFromSign`). |
-| `stress` | `bool` | `false` | `-stress` | Enable CMS/XML memory-leak stress tests (`TestMemLeak`). |
-| `hw_token` | `bool` | `false` | `-hw-token` | Enable hardware token storage probing tests (`TestGetToken`). |
+| JSON Parameter | Type | CLI Override | Description |
+|:---------------|:-----|:-------------|:------------|
+| `lib_name` | `string` | `-lib` | Required. Path or soname of the `KalkanCrypt` shared library. |
+| `p12_path` | `string` | `-p12` | Required. Path to the primary PKCS#12 keystore file. |
+| `password_file` | `string` | `-pass-file` | Required. Path to the file containing the primary PKCS#12 password. |
+| `cert_file` | `string` | `-cert` | Optional. Path to a test X.509 certificate file. When empty or absent, tests automatically extract the signer PEM certificate from a CMS/XML signature. |
+| `p12_path_2` | `string` | — | Optional. Path to a second PKCS#12 keystore for dual-signer CMS co-signing (`TestVerifyDataByCertIDMultiSign`). Skipped when unset. |
+| `password_file_2` | `string` | — | Optional. Path to the password file for `p12_path_2`. Both `p12_path_2` and `password_file_2` are required to run the multi-sign test. |
+| `ca_certs` | `[]object` | — | Optional. List of CA and intermediate certificates loaded before tests. Each entry has `{"path": "<file>", "type": "ca" \| "intermediate"}`. Missing files are logged and skipped. |
+| `use_prod` | `bool` | `-prod` | Optional. Use production NCA RK OCSP/TSP endpoints (`ProdOpts`) instead of test endpoints (`TestOpts`). |
+| `network` | `bool` | `-network` | Optional. Enable live OCSP and TSA network tests (`TestValidateCert`, `TestGetTimeFromSign`). |
+| `stress` | `bool` | `-stress` | Optional. Enable CMS/XML memory-leak stress tests (`TestMemLeak`). |
+| `hw_token` | `bool` | `-hw-token` | Optional. Enable hardware token storage probing tests (`TestGetToken`). |
 
 To load a config from a custom path, pass `-config <path>` to `go test ./tests`.
 
